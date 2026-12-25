@@ -70,6 +70,7 @@ struct PhoneRoot: View {
             ToastView().padding(.bottom, !model.isAuthorized ? 12 : tab == 1 && !model.marked.isEmpty ? 124 : 60)
         }
         .animation(.snappy, value: model.toast)
+        .tint(.siftTeal)
         .fullScreenCover(item: $viewer.session) { PhotoPager(session: $0) }
         // A long first scan shouldn't stop because the screen went to sleep.
         .onChange(of: model.phase) { _, phase in

@@ -3,20 +3,21 @@ import Photos
 import AVKit
 import SiftCore
 
-/// A square PhotoKit thumbnail that fills the width it is given.
+/// A PhotoKit thumbnail, square unless told otherwise, that fills the width it is given.
 struct PhoneThumb: View {
     let asset: PHAsset?
     var points: CGFloat = 130
     var contentMode: ContentMode = .fill
+    var aspect: CGFloat = 1
     @Environment(\.displayScale) private var scale
     @State private var image: UIImage?
 
     var body: some View {
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(aspect, contentMode: .fit)
             .overlay {
                 ZStack {
-                    Rectangle().fill(.quaternary)
+                    Rectangle().fill(Color(.secondarySystemBackground))
                     if let image {
                         Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
                     }
