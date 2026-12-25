@@ -7,6 +7,8 @@ struct CopyFact {
     var symbol: String? = nil
     let good: Bool
     let help: String
+    /// Another copy in the group doesn't have this.
+    var setsApart = false
 }
 
 extension AppModel {
@@ -58,6 +60,51 @@ extension AppModel {
             out.append(CopyFact(text: "Edited", symbol: "slider.horizontal.3", good: true, help: "You edited this photo in Photos."))
         }
         return out
+    }
+
+    /// Tags for the photo you're about to keep: what sets it apart for the better,
+    /// then what the others share, then what speaks against it.
+    func pickFacts(_ id: String, in cluster: PhotoCluster) -> [CopyFact] {
+        let reason = picks[cluster.id]?.first { $0.id == id }?.reason ?? ""
+        var out = facts(id, in: cluster)
+        func add(_ text: String, _ symbol: String?, _ help: String) {
+            guard !out.contains(where: { $0.text == text }) else { return }
+            out.append(CopyFact(text: text, symbol: symbol, good: true, help: help, setsApart: true))
+        }
+        if item(id)?.isFavorite == true { add("Favorite", "heart.fill", "You made this a favorite in Photos.") }
+        if cluster.kind == .similar {
+            for i in out.indices { out[i].setsApart = true }
+            // True of the shot, but not why it was picked.
+            for fact in copyFacts(id, in: cluster) where fact.good && !out.contains(where: { $0.text == fact.text }) { out.append(fact) }
+            if let tag = SeriesRanker.tag(for: reason) { add(tag, "star.fill", "Compared with the others in this series.") }
+        } else {
+            let me = copyInfo(id), others = cluster.memberIDs.filter { $0 != id }.map(copyInfo)
+            let sizes = others.map(\.pixelCount)
+            if let top = sizes.max(), let low = sizes.min(), me.pixelCount >= top, Double(low) < Double(me.pixelCount) * 0.97 {
+                add("Highest resolution", "arrow.up.left.and.arrow.down.right", "No other copy has more detail.")
+            }
+            for i in out.indices {
+                switch out[i].text {
+                case me.format: out[i].setsApart = others.contains { $0.isCameraFormat != me.isCameraFormat }
+                case "Live": out[i].setsApart = others.contains { !$0.isLivePhoto }
+                case "Edited": out[i].setsApart = others.contains { !$0.hasAdjustments }
+                case "Location": out[i].setsApart = others.contains { !$0.hasLocation }
+                case "Copy name": out[i].setsApart = others.contains { !$0.looksLikeCopyName }
+                default: out[i].setsApart = true
+                }
+            }
+            if picks[cluster.id]?.first?.reason == Self.identicalReason {
+                out.append(CopyFact(text: "Identical copies", symbol: "equal", good: true, help: "Either one is fine to keep."))
+            }
+            // What tipped the scales, when the tags above don't say it yet.
+            switch KeeperRanker.tag(for: reason) {
+            case "Earlier date": add("Earlier date", "calendar", "Copies often get the date they were imported.")
+            case "Original name": add("Original name", nil, "Another copy's file name looks like a download or export.")
+            case "Bigger file": add("Bigger file", "doc", "Less compressed than the closest other copy.")
+            default: break
+            }
+        }
+        return out.filter { $0.good && $0.setsApart } + out.filter { !$0.setsApart } + out.filter { !$0.good && $0.setsApart }
     }
 
     /// One line on what Sift suggests keeping in a group, and why.

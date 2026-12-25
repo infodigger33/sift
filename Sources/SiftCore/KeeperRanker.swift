@@ -58,40 +58,41 @@ public enum KeeperRanker {
     /// One test that can decide between two copies. `reason` describes the winner.
     struct Test {
         let reason: String
+        let tag: String
         let decide: (CopyInfo, CopyInfo) -> Bool?   // true: a wins, false: b wins, nil: no difference
     }
 
-    static let favorite = Test(reason: "it's a favorite") { a, b in a.isFavorite == b.isFavorite ? nil : a.isFavorite }
-    static let edited = Test(reason: "you edited it in Photos") { a, b in a.hasAdjustments == b.hasAdjustments ? nil : a.hasAdjustments }
-    static let resolution = Test(reason: "it has the higher resolution") { a, b in
+    static let favorite = Test(reason: "it's a favorite", tag: "Favorite") { a, b in a.isFavorite == b.isFavorite ? nil : a.isFavorite }
+    static let edited = Test(reason: "you edited it in Photos", tag: "Edited") { a, b in a.hasAdjustments == b.hasAdjustments ? nil : a.hasAdjustments }
+    static let resolution = Test(reason: "it has the higher resolution", tag: "Highest resolution") { a, b in
         let hi = max(a.pixelCount, b.pixelCount), lo = min(a.pixelCount, b.pixelCount)
         return hi > 0 && Double(lo) < Double(hi) * 0.97 ? a.pixelCount > b.pixelCount : nil
     }
-    static let anyResolution = Test(reason: "it has the higher resolution") { a, b in a.pixelCount == b.pixelCount ? nil : a.pixelCount > b.pixelCount }
-    static let live = Test(reason: "it's a Live Photo") { a, b in a.isLivePhoto == b.isLivePhoto ? nil : a.isLivePhoto }
-    static let format = Test(reason: "it's in the iPhone camera's original format") { a, b in
+    static let anyResolution = Test(reason: "it has the higher resolution", tag: "Highest resolution") { a, b in a.pixelCount == b.pixelCount ? nil : a.pixelCount > b.pixelCount }
+    static let live = Test(reason: "it's a Live Photo", tag: "Live") { a, b in a.isLivePhoto == b.isLivePhoto ? nil : a.isLivePhoto }
+    static let format = Test(reason: "it's in the iPhone camera's original format", tag: "Camera format") { a, b in
         a.isCameraFormat == b.isCameraFormat ? nil : a.isCameraFormat
     }
-    static let location = Test(reason: "it has a location") { a, b in a.hasLocation == b.hasLocation ? nil : a.hasLocation }
+    static let location = Test(reason: "it has a location", tag: "Location") { a, b in a.hasLocation == b.hasLocation ? nil : a.hasLocation }
     /// Dates more than a day apart: the later one usually got its import date.
-    static let earlierDay = Test(reason: "it has the earlier date (copies often get their import date)") { a, b in
+    static let earlierDay = Test(reason: "it has the earlier date (copies often get their import date)", tag: "Earlier date") { a, b in
         guard let x = a.created, let y = b.created, abs(x.timeIntervalSince(y)) > 86_400 else { return nil }
         return x < y
     }
-    static let earlier = Test(reason: "it has the earlier date") { a, b in
+    static let earlier = Test(reason: "it has the earlier date", tag: "Earlier date") { a, b in
         guard let x = a.created, let y = b.created, x != y else { return a.created == nil && b.created == nil ? nil : a.created != nil }
         return x < y
     }
-    static let name = Test(reason: "its file name isn't a copy's name") { a, b in
+    static let name = Test(reason: "its file name isn't a copy's name", tag: "Original name") { a, b in
         a.looksLikeCopyName == b.looksLikeCopyName ? nil : !a.looksLikeCopyName
     }
-    static let size = Test(reason: "it's the bigger file") { a, b in a.fileSize == b.fileSize ? nil : a.fileSize > b.fileSize }
+    static let size = Test(reason: "it's the bigger file", tag: "Bigger file") { a, b in a.fileSize == b.fileSize ? nil : a.fileSize > b.fileSize }
     /// A clearly bigger file (over 5%) is less compressed. Tiny differences say nothing.
-    static let clearlyBigger = Test(reason: "it's the bigger, less compressed file") { a, b in
+    static let clearlyBigger = Test(reason: "it's the bigger, less compressed file", tag: "Bigger file") { a, b in
         let hi = max(a.fileSize, b.fileSize), lo = min(a.fileSize, b.fileSize)
         return hi > 0 && Double(lo) < Double(hi) * 0.95 ? a.fileSize > b.fileSize : nil
     }
-    static let earlierCopy = Test(reason: "it was saved first") { a, b in
+    static let earlierCopy = Test(reason: "it was saved first", tag: "Earlier date") { a, b in
         guard let x = a.created, let y = b.created, x != y else { return nil }
         return x < y
     }
@@ -102,6 +103,11 @@ public enum KeeperRanker {
         case .largest: return [favorite, edited, anyResolution, size, live, format, location, earlier]
         case .oldest: return [favorite, edited, earlier, resolution, live, format, location, name, size]
         }
+    }
+
+    /// The reason in a word or two, for a tag.
+    public static func tag(for reason: String) -> String? {
+        KeepRule.allCases.lazy.flatMap(tests).first { $0.reason == reason }?.tag
     }
 
     /// Whether `a` should be kept over `b`, and the deciding reason.

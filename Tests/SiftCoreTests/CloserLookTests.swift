@@ -241,4 +241,18 @@ final class SeriesRankerTests: XCTestCase {
         XCTAssertTrue(SeriesRanker.picks([]).isEmpty)
         XCTAssertEqual(SeriesRanker.picks([SeriesShot(id: "x"), SeriesShot(id: "y")]).count, 1)
     }
+
+    /// Every reason Sift can give has a short tag, so Quick Sift never shows a pick without saying why.
+    func testEveryReasonHasATag() {
+        for rule in KeepRule.allCases {
+            for test in KeeperRanker.tests(for: rule) { XCTAssertEqual(KeeperRanker.tag(for: test.reason), test.tag) }
+        }
+        func parts(_ p: SeriesRanker.Part) -> [[SeriesRanker.Part: Float]] { [[p: 1], [p: 0]] }
+        let shots = [SeriesShot(id: "a"), SeriesShot(id: "b")]
+        for part in SeriesRanker.Part.allCases {
+            XCTAssertNotNil(SeriesRanker.tag(for: SeriesRanker.reason(0, parts(part), shots)), "\(part)")
+        }
+        XCTAssertEqual(SeriesRanker.tag(for: SeriesRanker.reason(0, [[:], [:]], shots)), "Best overall")
+        XCTAssertEqual(SeriesRanker.tag(for: SeriesRanker.picks([SeriesShot(id: "a", isFavorite: true), SeriesShot(id: "b")]).first!.reason), "Favorite")
+    }
 }

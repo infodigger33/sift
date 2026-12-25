@@ -409,9 +409,12 @@ final class AppModel {
         recomputeKeepers()
     }
 
+    /// Which duplicate group a photo belongs to, so a series doesn't keep two copies of one shot.
+    @ObservationIgnored private var copyGroup: [String: Int] = [:]
+
     private func recomputeKeepers() {
         var picks: [String: [SeriesPick]] = [:]
-        var copyGroup: [String: Int] = [:]
+        copyGroup = [:]
         for (n, c) in duplicates.enumerated() { for id in c.memberIDs { copyGroup[id] = n } }
         for c in duplicates + videoDuplicates + similar {
             let chosen = (pickOverrides[c.id] ?? []).filter(c.memberIDs.contains)
@@ -510,6 +513,59 @@ final class AppModel {
         recomputeKeepers()
         saveState()
     }
+
+    /// Settles a group in one step: keeps these photos and marks the rest (protected favorites stay unmarked).
+    /// Nothing is deleted. The result puts everything back when passed to `undo`.
+    func settle(_ cluster: PhotoCluster, keeping ids: [String]) -> GroupChoice {
+        let before = GroupChoice(cluster: cluster, marked: marked.intersection(cluster.memberIDs),
+                                 override: pickOverrides[cluster.id], picks: picks[cluster.id])
+        let keep = ids.filter(cluster.memberIDs.contains)
+        guard !keep.isEmpty else { return before }   // never mark a whole group
+        if Set(keep) != Set(keepers(in: cluster)) {
+            pickOverrides[cluster.id] = keep
+            picks[cluster.id] = keep.map { SeriesPick(id: $0, reason: "you chose it") }
+        }
+        marked.subtract(keep)
+        markExtras(in: [cluster])
+        return before
+    }
+
+    func undo(_ choice: GroupChoice) {
+        pickOverrides[choice.cluster.id] = choice.override
+        picks[choice.cluster.id] = choice.picks
+        marked = marked.subtracting(choice.cluster.memberIDs).union(choice.marked.filter { items[$0] != nil })
+        saveState()
+    }
+
+    /// The photos that settling a group would mark.
+    func toMark(in cluster: PhotoCluster, keeping keep: some Collection<String>) -> [String] {
+        cluster.memberIDs.filter { !keep.contains($0) && !(settings.protectFavorites && items[$0]?.isFavorite == true) }
+    }
+
+    /// The photos of a group that aren't marked yet.
+    func undecided(in cluster: PhotoCluster) -> [String] { cluster.memberIDs.filter { !marked.contains($0) } }
+
+    /// What to keep of the photos that aren't marked yet. A photo can be in a duplicate group and a series, so the
+    /// best of one may already be marked in the other; then this is the best of what's left. Empty only if all are marked.
+    func suggestion(in cluster: PhotoCluster) -> [String] {
+        let best = keepers(in: cluster).filter { !marked.contains($0) }
+        if !best.isEmpty { return best }
+        let left = undecided(in: cluster)
+        guard left.count > 1 else { return left }
+        if cluster.kind == .similar {
+            let picks = SeriesRanker.picks(left.map { seriesShot($0, copyGroup[$0]) }, several: settings.severalBest).map(\.id)
+            return picks.isEmpty ? [left[0]] : picks
+        }
+        return [KeeperRanker.best(left.map(copyInfo), rule: settings.keepRule)?.id ?? left[0]]
+    }
+
+    private func isOpen(_ c: PhotoCluster) -> Bool {
+        toMark(in: c, keeping: suggestion(in: c)).contains { !marked.contains($0) }
+    }
+
+    /// Groups with something left to decide: duplicates first, then videos, then series.
+    var openGroups: [PhotoCluster] { (duplicates + videoDuplicates + similar).filter(isOpen) }
+    var hasOpenGroups: Bool { duplicates.contains(where: isOpen) || videoDuplicates.contains(where: isOpen) || similar.contains(where: isOpen) }
 
     private func latestDate(_ c: PhotoCluster) -> Date? { c.memberIDs.compactMap { items[$0]?.created }.max() }
 
@@ -617,7 +673,11 @@ final class AppModel {
 
     /// Marks every photo except the suggested keeper in each group (favourites stay unless protection is off).
     func markExtras(in clusters: [PhotoCluster]) {
-        let ids = extras(in: clusters).filter { !(settings.protectFavorites && (items[$0]?.isFavorite ?? false)) }
+        // Goes by what isn't marked yet, so a group whose best was already marked never ends up marked whole.
+        let ids = clusters.flatMap { c in
+            let keep = Set(suggestion(in: c))
+            return c.memberIDs.filter { !keep.contains($0) }
+        }.filter { !(settings.protectFavorites && (items[$0]?.isFavorite ?? false)) }
         setMarked(ids, true)
     }
 
@@ -710,7 +770,12 @@ final class AppModel {
             clusters.compactMap { c in
                 let left = c.memberIDs.filter { !ids.contains($0) }
                 guard left.count > 1 else { return nil }
-                return left.count == c.memberIDs.count ? c : PhotoCluster(memberIDs: left, kind: c.kind, spread: c.spread)
+                guard left.count < c.memberIDs.count else { return c }
+                let smaller = PhotoCluster(memberIDs: left, kind: c.kind, spread: c.spread)
+                // You chose to keep all of what's left, so don't suggest dropping one of them now.
+                let kept = keepers(in: c).filter(left.contains)
+                if kept.count == left.count { pickOverrides[smaller.id] = kept }
+                return smaller
             }
         }
         applyClusters(duplicates: prune(duplicates), similar: prune(similar), videos: prune(videoDuplicates))
@@ -816,6 +881,14 @@ final class AppModel {
             if self?.toast == t { self?.toast = nil }
         }
     }
+}
+
+/// How a group was before it was settled, for undoing.
+struct GroupChoice {
+    let cluster: PhotoCluster
+    let marked: Set<String>
+    let override: [String]?
+    let picks: [SeriesPick]?
 }
 
 /// How a list of photos is ordered.

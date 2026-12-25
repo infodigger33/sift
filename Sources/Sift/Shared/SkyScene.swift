@@ -7,6 +7,12 @@ extension Color {
     }
 }
 
+extension SkyPhase {
+    /// The part of the day to show. SIFT_SKY="night" fixes it, for checking the layout.
+    static func shown(at date: Date) -> SkyPhase { fixed ?? at(date) }
+    private static let fixed = ProcessInfo.processInfo.environment["SIFT_SKY"].flatMap(SkyPhase.init)
+}
+
 /// Flat, printed-poster colors for one part of the day.
 struct SkyPalette {
     let sky, horizon, sun, hill, ground, title: Color

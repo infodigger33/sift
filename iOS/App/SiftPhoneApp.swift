@@ -5,12 +5,14 @@ import SiftCore
 struct SiftPhoneApp: App {
     @State private var model = AppModel()
     @State private var viewer = ViewerState()
+    @State private var quickSift = QuickSiftSession()
 
     var body: some Scene {
         WindowGroup {
             PhoneRoot()
                 .environment(model)
                 .environment(viewer)
+                .environment(quickSift)
                 .task {
                     await model.start()
                     // Results copied in from the Mac (see README): import once, then remove the file.
@@ -23,10 +25,13 @@ struct SiftPhoneApp: App {
     }
 }
 
-/// Which photo is open full screen.
+enum AppTab { case cleanUp, quickSift, marked, settings }
+
+/// Which tab is showing, and which photo is open full screen.
 @MainActor
 @Observable
 final class ViewerState {
+    var tab = AppTab.cleanUp
     var session: ViewerSession?
     func open(_ id: String, in list: [String]) {
         let ids = list.isEmpty ? [id] : list
@@ -43,31 +48,37 @@ struct ViewerSession: Identifiable {
 struct PhoneRoot: View {
     @Environment(AppModel.self) private var model
     @Environment(ViewerState.self) private var viewer
-    @State private var tab = 0
 
     var body: some View {
         @Bindable var viewer = viewer
         Group {
             if model.isAuthorized {
-                TabView(selection: $tab) {
-                    Tab("Clean Up", systemImage: "sparkles", value: 0) {
+                TabView(selection: $viewer.tab) {
+                    Tab("Clean Up", systemImage: "sparkles", value: AppTab.cleanUp) {
                         NavigationStack { HomeScreen() }
                     }
-                    Tab("Marked", systemImage: "trash", value: 1) {
+                    Tab("Quick Sift", systemImage: "square.stack.fill", value: AppTab.quickSift) {
+                        NavigationStack { QuickSiftScreen() }
+                    }
+                    Tab("Marked", systemImage: "trash", value: AppTab.marked) {
                         NavigationStack { MarkedScreen() }
                     }
                     .badge(model.marked.count)
-                    Tab("Settings", systemImage: "gearshape", value: 2) {
+                    Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                         NavigationStack { PhoneSettingsScreen() }
                     }
                 }
+                // Teal wouldn't show against Quick Sift's own teal.
+                .tint(viewer.tab == .quickSift ? .siftAmber : .siftTeal)
             } else {
                 PhoneWelcome()
             }
         }
-        // Just above the tab bar, and above the Delete button when that is showing, so it never covers a button.
-        .overlay(alignment: .bottom) {
-            ToastView().padding(.bottom, !model.isAuthorized ? 12 : tab == 1 && !model.marked.isEmpty ? 124 : 60)
+        // Just above the tab bar, and above any buttons sitting on it, so it never covers one.
+        // Quick Sift is full of text and buttons at the bottom, so there it shows below the title.
+        .overlay(alignment: viewer.tab == .quickSift ? .top : .bottom) {
+            ToastView(edge: viewer.tab == .quickSift ? .top : .bottom)
+                .padding(viewer.tab == .quickSift ? .top : .bottom, toastInset)
         }
         .animation(.snappy, value: model.toast)
         .tint(.siftTeal)
@@ -79,8 +90,20 @@ struct PhoneRoot: View {
     }
 }
 
+private extension PhoneRoot {
+    var toastInset: CGFloat {
+        guard model.isAuthorized else { return 12 }
+        switch viewer.tab {
+        case .marked where !model.marked.isEmpty: return 124
+        case .quickSift: return 58
+        default: return 60
+        }
+    }
+}
+
 struct ToastView: View {
     @Environment(AppModel.self) private var model
+    var edge = Edge.bottom
 
     var body: some View {
         if let toast = model.toast {
@@ -89,7 +112,7 @@ struct ToastView: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .glassEffect(.regular, in: .rect(cornerRadius: 20))
                 .padding(.horizontal, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.move(edge: edge).combined(with: .opacity))
                 .onTapGesture { model.toast = nil }
                 .id(toast.id)
         }

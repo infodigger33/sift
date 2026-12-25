@@ -86,7 +86,7 @@ struct HomeScreen: View {
 
     var body: some View {
         TimelineView(.everyMinute) { time in
-            let phase = Self.testPhase ?? SkyPhase.at(time.date)
+            let phase = SkyPhase.shown(at: time.date)
             let infos = Self.sections.map { (item: $0, info: SectionInfo($0, model: model)) }
             GeometryReader { geo in
                 ScrollView {
@@ -136,9 +136,6 @@ struct HomeScreen: View {
             }
         }
     }
-
-    /// SIFT_SKY="night" shows one part of the day, for checking its layout.
-    private static let testPhase = ProcessInfo.processInfo.environment["SIFT_SKY"].flatMap(SkyPhase.init)
 
     @ViewBuilder
     private func sectionList(_ infos: [(item: SidebarItem, info: SectionInfo)]) -> some View {
@@ -258,6 +255,7 @@ private struct SectionRow: View {
 /// The landscape with the photo pile, and the total or scan progress on the ground below it.
 private struct HomeHero: View {
     @Environment(AppModel.self) private var model
+    @Environment(ViewerState.self) private var viewer
     @ScaledMetric(relativeTo: .largeTitle) private var bigSize: CGFloat = 44
     let phase: SkyPhase
     let topInset: CGFloat
@@ -322,7 +320,10 @@ private struct HomeHero: View {
                 .contentTransition(.numericText()).animation(.snappy, value: bytes)
             Text(bytes > 0 ? "you could clear" : ids.count == 1 ? "item you could clear" : "items you could clear")
         }
-        if let next, !ids.isEmpty {
+        // Groups go through Quick Sift; once those are settled, straight to the next section with something in it.
+        if model.hasOpenGroups {
+            Button { viewer.tab = .quickSift } label: { mainLabel("Start Sifting") }.modifier(MainButton())
+        } else if let next, !ids.isEmpty {
             NavigationLink(value: next) { mainLabel("Start Sifting") }.modifier(MainButton())
         }
     }
@@ -349,9 +350,10 @@ private struct HomeHero: View {
 }
 
 /// Apple's own glass, tinted with the sunset's amber.
-private struct MainButton: ViewModifier {
+struct MainButton: ViewModifier {
+    var topPadding: CGFloat = 14
     func body(content: Content) -> some View {
-        content.buttonStyle(.glassProminent).tint(.siftAmber).controlSize(.large).padding(.top, 14)
+        content.buttonStyle(.glassProminent).tint(.siftAmber).controlSize(.large).padding(.top, topPadding)
     }
 }
 

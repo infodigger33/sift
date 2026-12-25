@@ -200,6 +200,7 @@ struct PhoneTag: View {
 /// Lays out tags left to right, wrapping onto new lines.
 struct WrapLayout: Layout {
     var spacing: CGFloat = 4
+    var centered = false
 
     /// Natural size, but never wider than the row: a long label shortens instead of sticking out.
     private static func size(_ view: LayoutSubview, within width: CGFloat) -> CGSize {
@@ -221,14 +222,24 @@ struct WrapLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        var y = bounds.minY
+        var row: [(view: LayoutSubview, size: CGSize)] = []
+        func width(_ row: [(view: LayoutSubview, size: CGSize)]) -> CGFloat {
+            row.reduce(0) { $0 + $1.size.width } + spacing * CGFloat(max(0, row.count - 1))
+        }
+        func placeRow() {
+            var x = bounds.minX + (centered ? (bounds.width - width(row)) / 2 : 0)
+            for (view, size) in row { view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size)); x += size.width + spacing }
+            y += (row.map(\.size.height).max() ?? 0) + spacing
+            row = []
+        }
         for s in subviews {
             let size = Self.size(s, within: bounds.width)
-            if x > bounds.minX, x + size.width > bounds.maxX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+            // Half a point of slack, so rounding can't wrap a row that was measured to fit.
+            if !row.isEmpty, width(row) + spacing + size.width > bounds.width + 0.5 { placeRow() }
+            row.append((s, size))
         }
+        placeRow()
     }
 }
 
@@ -330,58 +341,80 @@ struct MarkedScreen: View {
 
     var body: some View {
         let ids = model.sortedByDate(Array(model.marked))
-        ScrollView {
-            if ids.isEmpty {
-                ContentUnavailableView("Nothing marked", systemImage: "trash",
-                                       description: Text("Tap photos in any section to mark them. They show up here to review before you delete them."))
-                    .padding(.top, 80)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Tap a photo to unmark it. Deleted items go to Recently Deleted in Photos for 30 days.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .padding(.horizontal, 16)
-                    PhoneGrid(ids: ids)
-                }
-                .padding(.bottom, 100)
-            }
+        VStack(spacing: 0) {
+            header(ids)
+            photos(ids)
         }
+        // The header takes the place of the navigation bar, so the title stays put beside the button.
+        .toolbarVisibility(.hidden, for: .navigationBar)
         .navigationTitle("Marked")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .safeAreaInset(edge: .bottom) { deleteButton(ids) }
+    }
+
+    /// Stays at the top while the photos scroll.
+    private func header(_ ids: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Marked").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
                 Menu {
                     Button("Add to Album Instead", systemImage: "rectangle.stack.badge.plus") {
                         Task { await model.addMarkedToAlbum() }
                     }
                     Button("Unmark All", systemImage: "arrow.uturn.backward") { model.clearMarks() }
                 } label: {
-                    Label("Options", systemImage: "ellipsis")
+                    Label("Options", systemImage: "ellipsis").labelStyle(.iconOnly).font(.title3).frame(width: 30, height: 30)
                 }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
                 .disabled(ids.isEmpty || model.isWorking)
             }
-        }
-        .safeAreaInset(edge: .bottom) {
             if !ids.isEmpty {
-                Button(role: .destructive) { confirmDelete = true } label: {
-                    Group {
-                        if model.isWorking { ProgressView() } else {
-                            Text("Delete \(model.describe(ids).capitalized) (\(Format.bytes(model.markedBytes)))")
-                        }
-                    }
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.red)
-                .controlSize(.large)
-                .disabled(model.isWorking)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                Text("Tap a photo to unmark it. Deleted items go to Recently Deleted in Photos for 30 days.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .confirmationDialog("Delete \(model.describe(ids))?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete \(model.describe(ids).capitalized)", role: .destructive) { Task { await model.deleteMarked() } }
-        } message: {
-            Text("They move to Recently Deleted in Photos, where you can recover them for 30 days.")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 16)
+        .padding(.top, 4).padding(.bottom, 12)
+    }
+
+    private func photos(_ ids: [String]) -> some View {
+        ScrollView {
+            if ids.isEmpty {
+                ContentUnavailableView("Nothing marked", systemImage: "trash",
+                                       description: Text("Tap photos in any section to mark them. They show up here to review before you delete them."))
+                    .padding(.top, 80)
+            } else {
+                PhoneGrid(ids: ids).padding(.bottom, 24)
+            }
+        }
+    }
+
+    @ViewBuilder private func deleteButton(_ ids: [String]) -> some View {
+        if !ids.isEmpty {
+            Button(role: .destructive) { confirmDelete = true } label: {
+                Group {
+                    if model.isWorking { ProgressView() } else {
+                        Text("Delete \(model.describe(ids).capitalized) (\(Format.bytes(model.markedBytes)))")
+                    }
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(.red)
+            .controlSize(.large)
+            .disabled(model.isWorking)
+            .confirmationDialog("Delete \(model.describe(ids))?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete \(model.describe(ids).capitalized)", role: .destructive) { Task { await model.deleteMarked() } }
+            } message: {
+                Text("They move to Recently Deleted in Photos, where you can recover them for 30 days.")
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
         }
     }
 }

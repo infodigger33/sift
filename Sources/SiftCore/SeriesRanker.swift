@@ -127,6 +127,22 @@ public enum SeriesRanker {
         return ImageAnalyzer.distance(x, y) > (apart >= 10 ? 0.3 : 0.36)
     }
 
+    /// A pick's reason in a word or two, for a tag.
+    public static func tag(for reason: String) -> String? {
+        switch reason {
+        case "it's a favorite": return "Favorite"
+        case "you edited it in Photos": return "Edited"
+        case "it has the best framing and light": return "Best framing"
+        case "it's the sharpest": return "Sharpest"
+        case "the faces look best": return "Best faces"
+        case "everyone's eyes are open": return "Eyes open"
+        case "it has the best exposure": return "Best exposure"
+        case "it's slightly better all round": return "Best overall"
+        case "it's a different moment that turned out well": return "Different moment"
+        default: return nil
+        }
+    }
+
     /// What sets the winner apart from the average of the others most.
     static func reason(_ winner: Int, _ parts: [[Part: Float]], _ shots: [SeriesShot]) -> String {
         guard shots.count > 1 else { return "it's the only one" }
