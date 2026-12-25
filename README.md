@@ -12,8 +12,6 @@ Sift finds the clutter in an Apple Photos library: duplicates, screenshots, and 
 
 I imported my Google Photos into Apple Photos and ended up with a lot of duplicates that Apple's own duplicate finder missed. Some had been compressed again or saved in a different format, and some came in with the wrong time zone, so two copies of the same photo could be hours apart.
 
-I also get nervous about deleting the wrong copy, so Sift doesn't just say "these match". It shows which one looks like the original and why, and nothing gets deleted until I say so.
-
 ## What it does
 
 - **Finds copies that don't match exactly.** Resized, re-compressed, rotated and re-dated copies still count, and so do videos.
