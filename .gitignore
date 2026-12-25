@@ -1,0 +1,18 @@
+# Build output (recreated by build.sh and Xcode)
+.build/
+build/
+*.noindex/
+DerivedData/
+
+# Per-user Xcode and Finder files
+xcuserdata/
+.DS_Store
+
+# Never save scan results, signing files or secrets
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.mobileprovision
+*.p12
+*.keychain-db
+.env*
