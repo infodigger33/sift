@@ -5,7 +5,7 @@ import Observation
 import SiftCore
 
 enum SidebarItem: Hashable {
-    case overview, duplicates, videoDuplicates, similar, junk(JunkKind), screenshots, utility, marked
+    case overview, quickSift, duplicates, videoDuplicates, similar, junk(JunkKind), screenshots, utility, marked
 }
 
 enum ScanPhase: Equatable {

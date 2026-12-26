@@ -16,6 +16,7 @@ I imported my Google Photos into Apple Photos and ended up with a lot of duplica
 
 - **Finds copies that don't match exactly.** Resized, re-compressed, rotated and re-dated copies still count, and so do videos.
 - **Picks the original.** It looks at resolution, format, location, date and file name, then explains its choice. You can always pick a different one.
+- **Quick Sift** goes through one group at a time: keep the best, pick another, or skip. On the Mac it all works from the keyboard too.
 - **Compares two copies on top of each other**, with a line you drag and zoom that moves both. Videos play in step.
 - **Groups similar shots** and suggests the best of a series, based on faces, open eyes, sharpness and light.
 - **Finds accidental photos**, with a slider for how strict to be.

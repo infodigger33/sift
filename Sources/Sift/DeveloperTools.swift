@@ -272,7 +272,7 @@ extension DeveloperTools {
             let words = step.split(separator: " ").map(String.init), numbers = words.dropFirst().compactMap(Double.init)
             switch words.first {
             case "page":
-                let pages: [String: SidebarItem] = ["similar": .similar, "duplicates": .duplicates, "videos": .videoDuplicates, "dark": .junk(.dark), "blurry": .junk(.blurry)]
+                let pages: [String: SidebarItem] = ["quicksift": .quickSift, "marked": .marked, "similar": .similar, "duplicates": .duplicates, "videos": .videoDuplicates, "dark": .junk(.dark), "blurry": .junk(.blurry)]
                 model.selection = pages[words.last ?? ""] ?? .overview
             case "wait": try? await Task.sleep(for: .seconds(numbers.first ?? 1))
             case "down" where numbers.count == 2: send(.leftMouseDown, numbers[0], numbers[1])
@@ -305,11 +305,11 @@ extension DeveloperTools {
             case "unpeek": preview.peek = nil
             case "mark": if let session = preview.session { model.toggle(session.ids[session.index]) }   // in memory only
             case "key":   // key l: a key press in the front window
-                let arrows = ["left": "\u{F702}", "right": "\u{F703}"]
+                let arrows = ["left": "\u{F702}", "right": "\u{F703}", "return": "\r", "space": " "]
                 if let window = main()?.attachedSheet ?? main(), let last = words.last.map({ arrows[$0] ?? $0 }) {
                     for type in [NSEvent.EventType.keyDown, .keyUp] {
-                        if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                        context: nil, characters: last, charactersIgnoringModifiers: last, isARepeat: false, keyCode: ["l": 37, "\u{F702}": 123, "\u{F703}": 124][last] ?? 0) {
+                        if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: words.contains("cmd") ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                        context: nil, characters: last, charactersIgnoringModifiers: last, isARepeat: false, keyCode: ["l": 37, "\u{F702}": 123, "\u{F703}": 124, "\r": 36, " ": 49, "s": 1, "c": 8, "1": 18, "2": 19][last] ?? 0) {
                             if type == .keyDown, window.performKeyEquivalent(with: event) { print("key \(last) handled"); break }
                             window.sendEvent(event)
                         }

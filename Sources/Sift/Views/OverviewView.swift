@@ -147,7 +147,8 @@ private struct OverviewHero: View {
             if model.analyzedCount == 0 {
                 Button { model.scan() } label: { label("Scan My Library") }.buttonStyle(HeroButton(color: SkyAccents(phase).button))
             } else if let next, !model.clearable.isEmpty {
-                Button { model.selection = next } label: { label("Start Sifting") }.buttonStyle(HeroButton(color: SkyAccents(phase).button))
+                // Groups go through Quick Sift; once those are settled, straight to the next section with something in it.
+                Button { model.selection = model.hasOpenGroups ? .quickSift : next } label: { label("Start Sifting") }.buttonStyle(HeroButton(color: SkyAccents(phase).button))
             }
         }
     }
@@ -170,25 +171,6 @@ private struct OverviewHero: View {
         if p.failed > 0 { parts.append("\(p.failed.formatted()) couldn't be loaded") }
         parts.append("You can look around while this runs. Stopping is safe.")
         return parts.joined(separator: " · ")
-    }
-}
-
-/// The one big button. A plain fill, so it keeps its color when another window is in front.
-private struct HeroButton: ButtonStyle {
-    let color: Color
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color(rgb: 0x2B1408))
-            .padding(.horizontal, 24).frame(height: 40)
-            .background(color, in: Capsule())
-            .brightness(configuration.isPressed ? -0.08 : hovering ? 0.05 : 0)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .contentShape(Capsule())
-            .onHover { hovering = $0 }
     }
 }
 

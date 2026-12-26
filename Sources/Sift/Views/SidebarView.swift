@@ -9,6 +9,7 @@ struct SidebarView: View {
         @Bindable var model = model
         List(selection: $model.selection) {
             row("Overview", "sun.horizon", 0, .overview)
+            row("Quick Sift", "square.stack.fill", 0, .quickSift)
 
             Section("Duplicates") {
                 row("Duplicates", "square.on.square", model.extras(in: model.duplicates).count, .duplicates)

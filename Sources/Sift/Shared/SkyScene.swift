@@ -75,6 +75,8 @@ struct SkyAccents {
 /// Quick Sift's background: one flat color with a hill along the bottom.
 struct SkyStage: View {
     let phase: SkyPhase
+    /// Which edges of the window to run under.
+    var edges = Edge.Set.all
 
     var body: some View {
         let accents = SkyAccents(phase)
@@ -82,7 +84,7 @@ struct SkyStage: View {
             accents.stage
             Ridge(start: 0.80, dips: [(0.22, 0.70, 0.46, 0.71, 1, 0.82)]).fill(accents.stageHill)
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(edges: edges)
         .accessibilityHidden(true)
     }
 }

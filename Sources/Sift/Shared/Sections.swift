@@ -51,7 +51,7 @@ struct SectionInfo {
             self.init("Receipts & Documents", "doc.text.fill", .brown, model.utility.count,
                       model.utility.count == 1 ? "photo" : "photos",
                       Self.size(model.bytes(of: model.utility)) ?? "Nothing found", model.bytes(of: model.utility))
-        case .marked, .overview:
+        case .marked, .overview, .quickSift:
             self.init("Marked for Deletion", "trash.fill", .red, model.marked.count,
                       model.marked.count == 1 ? "item" : "items", Self.size(model.markedBytes) ?? "", model.markedBytes)
         }
@@ -84,7 +84,7 @@ extension AppModel {
         case .junk(let kind): return junk[kind]?.first
         case .screenshots: return screenshots.first
         case .utility: return utility.first
-        case .marked, .overview: return nil
+        case .marked, .overview, .quickSift: return nil
         }
     }
 

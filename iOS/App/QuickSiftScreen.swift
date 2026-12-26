@@ -1,52 +1,6 @@
 import SwiftUI
 import SiftCore
 
-/// Where you are in Quick Sift. Lives as long as the app, so switching tabs doesn't lose your place.
-@MainActor
-@Observable
-final class QuickSiftSession {
-    /// Groups you kept or skipped since opening the app.
-    private(set) var handled: Set<String> = []
-    private(set) var skipped: Set<String> = []
-    /// The groups still to go, kept up to date by `QueueWatcher`.
-    fileprivate(set) var open: [String] = []
-    private var history: [(id: String, choice: GroupChoice?)] = []
-    var canUndo: Bool { !history.isEmpty }
-
-    func queue(_ model: AppModel) -> [PhotoCluster] { model.openGroups.filter { !handled.contains($0.id) } }
-
-    func keep(_ ids: [String], in cluster: PhotoCluster, model: AppModel) {
-        history.append((cluster.id, model.settle(cluster, keeping: ids)))
-        handled.insert(cluster.id)
-    }
-
-    func skip(_ cluster: PhotoCluster) {
-        history.append((cluster.id, nil))
-        handled.insert(cluster.id); skipped.insert(cluster.id)
-    }
-
-    /// Returns the group that is open again.
-    func undo(model: AppModel) -> String? {
-        guard let last = history.popLast() else { return nil }
-        if let choice = last.choice { model.undo(choice) }
-        handled.remove(last.id); skipped.remove(last.id)
-        return last.id
-    }
-
-    /// Forgets steps whose group is gone, because its photos were deleted or it was hidden.
-    func prune(_ model: AppModel) {
-        let known = Set((model.duplicates + model.videoDuplicates + model.similar).map(\.id))
-        if history.contains(where: { !known.contains($0.id) }) { history.removeAll { !known.contains($0.id) } }
-        if !skipped.isSubset(of: known) { skipped.formIntersection(known) }
-    }
-
-    func revisitSkipped() {
-        handled.subtract(skipped)
-        history.removeAll { skipped.contains($0.id) && $0.choice == nil }
-        skipped = []
-    }
-}
-
 /// One group at a time: keep the best, pick another, or skip. Only marks photos; deleting stays on the Marked page.
 struct QuickSiftScreen: View {
     @Environment(AppModel.self) private var model
@@ -56,15 +10,15 @@ struct QuickSiftScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.skyPhase) private var phase
 
-    /// The group on screen. Stays put while its photos animate away.
-    @State private var current: PhotoCluster?
-    /// The photos in the order shown, the big one first.
-    @State private var order: [String] = []
-    @State private var keep: Set<String> = []
-    @State private var changed = false
+    @State private var hand = QuickSiftHand()
     @State private var leaving = Leaving.no
     @State private var drag: CGFloat = 0
     @State private var keptCount = 0
+
+    private var current: PhotoCluster? { hand.current }
+    private var order: [String] { hand.order }
+    private var keep: Set<String> { hand.keep }
+    private var changed: Bool { hand.changed }
 
     private enum Leaving { case no, kept, skipped }
 
@@ -108,7 +62,7 @@ struct QuickSiftScreen: View {
         .onAppear {
             guard leaving == .no else { return }
             // Start over on this group unless you were in the middle of choosing.
-            if !changed || current.map({ Set(order) != Set(model.undecided(in: $0)) }) ?? true { current = nil }
+            if !changed || current.map({ Set(order) != Set(model.undecided(in: $0)) }) ?? true { hand.current = nil }
             sync()
         }
         .sensoryFeedback(.success, trigger: keptCount)
@@ -123,7 +77,7 @@ struct QuickSiftScreen: View {
             if textSize.isAccessibilitySize {
                 ScrollView {
                     content(cluster, big)
-                    note(cluster).padding(pageMargin)
+                    note.padding(pageMargin)
                 }
             } else {
                 content(cluster, big)
@@ -173,7 +127,7 @@ struct QuickSiftScreen: View {
             .transition(.opacity)
             .contextMenu { menu(big, cluster) } preview: { PreviewImage(id: big).environment(model) }
             .onTapGesture { viewer.open(big, in: order) }
-            .accessibilityLabel("The one to keep. \(detail(big))")
+            .accessibilityLabel("The one to keep. \(model.dateAndSpecs(big))")
             .accessibilityHint("Opens full screen")
             .overlay(alignment: .bottomTrailing) {
                 // Leaves room for a video's length in the other corner.
@@ -212,7 +166,7 @@ struct QuickSiftScreen: View {
     /// The rest of the group, as big as the room under the big photo allows, but always smaller than the big one.
     private func others(_ cluster: PhotoCluster) -> some View {
         let rest = Array(order.dropFirst())
-        let notes = rest.map { notes($0, cluster) }
+        let notes = rest.map { model.notes($0, in: cluster) }
         let main = order.first.flatMap(model.item).map(QuickPhoto.ratio) ?? 1
         return GeometryReader { geo in
             let plan = ThumbPlan(count: rest.count, area: geo.size, notes: notes.map(\.count).max() ?? 0,
@@ -240,7 +194,7 @@ struct QuickSiftScreen: View {
                 .contextMenu { menu(id, cluster) } preview: { PreviewImage(id: id).environment(model) }
                 .onTapGesture { choose(id) }
                 .accessibilityElement()
-                .accessibilityLabel("Photo \(i + 2) of \(order.count)\(stays ? ", also kept" : ""). \(detail(id))")
+                .accessibilityLabel("Photo \(i + 2) of \(order.count)\(stays ? ", also kept" : ""). \(model.dateAndSpecs(id))")
                 .accessibilityHint("Keeps this one instead")
                 .accessibilityAddTraits(.isButton)
             if plan.noteRows > 0 {
@@ -262,13 +216,13 @@ struct QuickSiftScreen: View {
                 }
                 .buttonStyle(.glass).controlSize(.large)
                 Button { settle(cluster) } label: {
-                    Text(textSize.isAccessibilitySize ? (keep.count == 1 ? "Keep" : "Keep \(keep.count)") : keep.count == 1 ? "Keep This One" : keep.count == order.count ? "Keep All \(keep.count)" : "Keep These \(keep.count)")
+                    Text(textSize.isAccessibilitySize ? (keep.count == 1 ? "Keep" : "Keep \(keep.count)") : hand.keepTitle)
                         .font(.headline).foregroundStyle(Color(rgb: 0x2B1408)).frame(maxWidth: .infinity)
                 }
                 .modifier(MainButton(topPadding: 0))
             }
             .disabled(leaving != .no)
-            if !textSize.isAccessibilitySize { note(cluster) }
+            if !textSize.isAccessibilitySize { note }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, pageMargin)
@@ -277,9 +231,8 @@ struct QuickSiftScreen: View {
         .background { if textSize.isAccessibilitySize { SkyAccents(phase).stageHill.ignoresSafeArea() } }
     }
 
-    private func note(_ cluster: PhotoCluster) -> some View {
-        let marks = model.toMark(in: cluster, keeping: keep).filter(order.contains).count
-        return Text(marks == 0 ? "Nothing gets marked." : "Marks \(marks.formatted()) \(marks == 1 ? "other" : "others"). Nothing is deleted until you confirm.")
+    private var note: some View {
+        Text(hand.note(model))
             .font(.caption).foregroundStyle(.white.opacity(0.75))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
@@ -291,9 +244,9 @@ struct QuickSiftScreen: View {
             Button("Keep This One Instead", systemImage: "star") { choose(id) }
         }
         if !keep.contains(id) {
-            Button("Keep This One Too", systemImage: "star.circle") { withAnimation(.snappy) { _ = keep.insert(id); changed = true } }
+            Button("Keep This One Too", systemImage: "star.circle") { withAnimation(.snappy) { hand.keepToo(id) } }
         } else if keep.count > 1 && id != order.first {
-            Button("Don't Keep This One", systemImage: "star.slash") { withAnimation(.snappy) { _ = keep.remove(id); changed = true } }
+            Button("Don't Keep This One", systemImage: "star.slash") { withAnimation(.snappy) { hand.dontKeep(id) } }
         }
         if order.count > 1 {
             Button("Compare", systemImage: "square.split.2x1") { compare(id, cluster) }
@@ -302,16 +255,6 @@ struct QuickSiftScreen: View {
         Button(cluster.kind == .duplicate ? "Not Duplicates – Hide Group" : "Not Similar – Hide Group", systemImage: "eye.slash") {
             model.dismissCluster(cluster)
         }
-    }
-
-    /// How a photo compares, most telling first, in case there's only room for one: "Smaller" says more than "JPEG".
-    private func notes(_ id: String, _ cluster: PhotoCluster) -> [CopyFact] {
-        func rank(_ f: CopyFact) -> Int { f.good ? 3 : f.text == "Smaller" ? 0 : f.symbol != nil ? 1 : 2 }
-        return model.facts(id, in: cluster).enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
-    }
-
-    private func detail(_ id: String) -> String {
-        SectionInfo.join(model.item(id)?.created?.formatted(date: .abbreviated, time: .shortened), model.specs(id))
     }
 
     // MARK: Finished
@@ -352,32 +295,19 @@ struct QuickSiftScreen: View {
 
     // MARK: Actions
 
-    /// Shows the first open group, unless the one on screen is still open.
-    private func sync(showing id: String? = nil) {
-        if model.phase == .idle { session.prune(model) }
-        let queue = session.queue(model)
-        if id == nil, let current, queue.contains(current) { return }
-        let next = queue.first { $0.id == id } ?? queue.first
-        current = next
-        // Photos already marked elsewhere are decided, so they stay out of it.
-        let best = next.map(model.suggestion) ?? []
-        order = best + (next.map(model.arranged) ?? []).filter { !best.contains($0) && !model.marked.contains($0) }
-        keep = Set(best)
-        changed = next.map { model.isKeeperOverridden($0) && !keep.isDisjoint(with: model.keepers(in: $0)) } ?? false
-    }
+    private func sync(showing id: String? = nil) { hand.deal(session, model, showing: id) }
 
     /// Puts another photo in the big spot. It takes over from the one that was there.
     private func choose(_ id: String) {
-        guard leaving == .no, let i = order.firstIndex(of: id), i > 0 else { return }
+        guard leaving == .no else { return }
         withAnimation(reduceMotion ? nil : .snappy) {
-            if !keep.contains(id) { keep.remove(order[0]); keep.insert(id); changed = true }
-            order.swapAt(0, i)
+            hand.choose(id)
         }
     }
 
     private func settle(_ cluster: PhotoCluster) {
         guard leaving == .no else { return }
-        leave(.kept, for: 0.42) { session.keep(order.filter(keep.contains), in: cluster, model: model) }
+        leave(.kept, for: 0.42) { session.keep(hand.kept, in: cluster, model: model) }
         keptCount += 1
     }
 
@@ -392,7 +322,7 @@ struct QuickSiftScreen: View {
         record()
         Task {
             try? await Task.sleep(for: .seconds(seconds))
-            withAnimation(.easeOut(duration: 0.28)) { changed = false; sync(); leaving = .no }
+            withAnimation(.easeOut(duration: 0.28)) { sync(); leaving = .no }
         }
     }
 
@@ -411,36 +341,6 @@ struct QuickSiftScreen: View {
                 guard leaving == .no else { return }
                 if drag > 100 { settle(cluster) } else if drag < -100 { skip(cluster) } else { withAnimation(.snappy) { drag = 0 } }
             }
-    }
-}
-
-/// Finds the groups still to go. On its own so that dragging a photo doesn't look through a big library on every frame.
-private struct QueueWatcher: View {
-    @Environment(AppModel.self) private var model
-    @Environment(QuickSiftSession.self) private var session
-
-    var body: some View {
-        Color.clear.onChange(of: session.queue(model).map(\.id), initial: true) { _, now in session.open = now }
-    }
-}
-
-/// What speaks for the big photo. Green sets it apart from the others, amber is a reason to pick another,
-/// and plain is just as true of the rest.
-private struct PickTag: View {
-    let fact: CopyFact
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let symbol = fact.symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(fact.text)
-        }
-        .font(.caption.weight(.semibold))
-        .lineLimit(1)
-        .foregroundStyle(fact.setsApart && !fact.good ? Color(rgb: 0x2B1408) : .white)
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(!fact.setsApart ? .white.opacity(0.16) : fact.good ? Color(rgb: 0x187C35) : Color(rgb: 0xFFB648), in: Capsule())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(fact.help)
     }
 }
 

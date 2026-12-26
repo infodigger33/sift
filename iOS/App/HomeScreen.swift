@@ -302,7 +302,7 @@ struct SectionScreen: View {
         switch item {
         case .duplicates, .videoDuplicates, .similar: ClusterScreen(item: item)
         case .junk, .screenshots, .utility: GridScreen(item: item)
-        case .marked, .overview: MarkedScreen()
+        case .marked, .overview, .quickSift: MarkedScreen()
         }
     }
 }

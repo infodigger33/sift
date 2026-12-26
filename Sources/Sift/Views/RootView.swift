@@ -32,6 +32,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmDelete = false
     @State private var preview = PreviewController()
+    @State private var quickSift = QuickSiftSession()
     @State private var windowSize = CGSize(width: 1000, height: 610)
 
     var body: some View {
@@ -43,12 +44,15 @@ struct MainView: View {
             detail
                 // When the sidebar opens or closes, re-lay the grid out in one step. Animating it makes photos
                 // that change rows cross-fade, which shows two half-transparent grids mid-animation.
-                .transaction { $0.animation = nil }
+                .transaction { if model.selection != .quickSift { $0.animation = nil } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !model.marked.isEmpty && model.selection != .marked { MarkedBar(confirmDelete: $confirmDelete) }
+                    if !model.marked.isEmpty && model.selection != .marked && model.selection != .quickSift { MarkedBar(confirmDelete: $confirmDelete) }
                 }
                 // In the middle of the page, not of the page and sidebar together.
-                .overlay(alignment: .bottom) { ToastView() }
+                // Quick Sift has its buttons at the bottom, so there it shows below the title.
+                .overlay(alignment: model.selection == .quickSift ? .top : .bottom) {
+                    ToastView(edge: model.selection == .quickSift ? .top : .bottom)
+                }
         }
         .toolbar { MainToolbar() }
         // Each page shows its own large title (iOS style), so the small window title would just repeat it.
@@ -56,6 +60,7 @@ struct MainView: View {
         .deleteConfirmation(isPresented: $confirmDelete)
         .overlay { PeekOverlay() }
         .environment(preview)
+        .environment(quickSift)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .sheet(item: $preview.session) { session in
             // Always a little smaller than the window, so it never covers the edges or half of the bar below.
@@ -91,6 +96,7 @@ struct MainView: View {
     @ViewBuilder private var detail: some View {
         switch model.selection ?? .overview {
         case .overview: OverviewView()
+        case .quickSift: QuickSiftView()
         case .duplicates: ClustersView(kind: .duplicate)
         case .videoDuplicates: ClustersView(kind: .duplicate, videos: true)
         case .similar: ClustersView(kind: .similar)
@@ -107,12 +113,13 @@ struct MainToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         @Bindable var model = model
-        // The landscape says it better on the Overview page, which has no photo grid either.
-        if (model.selection ?? .overview) != .overview {
+        // The landscape says it better on the Overview page. That and Quick Sift have no photo grid either.
+        let hasGrid = ![.overview, .quickSift].contains(model.selection ?? .overview)
+        if hasGrid {
             ToolbarItem(placement: .principal) { ScanStatusView() }
         }
         // Photo size slider in its own glass capsule, with room on both sides.
-        if (model.selection ?? .overview) != .overview {
+        if hasGrid {
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 8) {
                     Image(systemName: "square.grid.3x3.fill").font(.system(size: 11))
@@ -128,6 +135,10 @@ struct MainToolbar: ToolbarContent {
             // Its own glass shape, so the Scan button below gets a separate one.
             .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.fixed, placement: .primaryAction)
+        } else {
+            // Something in the middle, even if it's nothing, keeps the Scan button in its corner on every page.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                .sharedBackgroundVisibility(.hidden)
         }
         // Scan / Stop as a separate round glass button.
         ToolbarItem(placement: .primaryAction) {
@@ -240,6 +251,7 @@ private struct DeleteConfirmation: ViewModifier {
 
 struct ToastView: View {
     @Environment(AppModel.self) private var model
+    var edge = Edge.bottom
 
     var body: some View {
         if let toast = model.toast {
@@ -255,8 +267,8 @@ struct ToastView: View {
             .frame(maxWidth: 560)
             .padding(.horizontal, 20)
             // Sits above the bar of marked photos when that is showing.
-            .padding(.bottom, model.marked.isEmpty ? 24 : 70)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .padding(edge == .top ? .top : .bottom, edge == .top ? 21 : model.marked.isEmpty ? 24 : 70)
+            .transition(.move(edge: edge).combined(with: .opacity))
             .id(toast.id)
         }
     }
