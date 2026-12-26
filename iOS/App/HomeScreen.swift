@@ -14,12 +14,34 @@ extension JunkKind {
     }
 }
 
+/// Space between a page's contents and the edge of the screen. The same on every page, and the same as the
+/// buttons in the top bar use, so everything lines up down both sides.
+let pageMargin: CGFloat = 16
+
 extension Color {
-    /// The sunset's amber, for the main button on the home screen.
-    static let siftAmber = Color(rgb: 0xFFB648)
-    /// The lake's teal, for buttons and links everywhere else. Lighter in Dark Mode so it stays readable.
-    static let siftTeal = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.16, green: 0.55, blue: 0.64, alpha: 1)
-                                                                                 : UIColor(red: 0.05, green: 0.38, blue: 0.46, alpha: 1) })
+    /// For links and icons, in the color of the time of day. Lighter in Dark Mode so it stays readable.
+    static func siftTint(_ phase: SkyPhase) -> Color { tints[phase]! }
+    /// For switches and filled buttons, which carry white.
+    static func siftFill(_ phase: SkyPhase) -> Color { fills[phase]! }
+
+    // Made once: a new dynamic color each time would count as a change and redraw everything.
+    private static let tints = byPhase(dark: \.linkOnDark), fills = byPhase(dark: \.fillOnDark)
+    private static func byPhase(dark: KeyPath<SkyAccents, UInt32>) -> [SkyPhase: Color] {
+        Dictionary(uniqueKeysWithValues: SkyPhase.allCases.map { phase in
+            let accents = SkyAccents(phase), light = UIColor(Color(rgb: accents.link)), dark = UIColor(Color(rgb: accents[keyPath: dark]))
+            return (phase, Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light }))
+        })
+    }
+}
+
+extension View {
+    /// Colors a switch or filled button for the time of day.
+    func skyFill() -> some View { modifier(SkyFill()) }
+}
+
+private struct SkyFill: ViewModifier {
+    @Environment(\.skyPhase) private var phase
+    func body(content: Content) -> some View { content.tint(.siftFill(phase)) }
 }
 
 /// Title, icon and count of one section, as shown on the home screen.
@@ -78,6 +100,9 @@ struct SectionInfo {
 /// The home screen: a landscape that follows the time of day, one clear total, and the sections below.
 struct HomeScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.skyPhase) private var phase
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var scrolledPastHero = false
     @State private var showEmpty = false
 
@@ -85,8 +110,7 @@ struct HomeScreen: View {
         [.duplicates, .videoDuplicates, .similar] + JunkKind.allCases.map { .junk($0) } + [.screenshots, .utility]
 
     var body: some View {
-        TimelineView(.everyMinute) { time in
-            let phase = SkyPhase.shown(at: time.date)
+        TimelineView(.everyMinute) { _ in
             let infos = Self.sections.map { (item: $0, info: SectionInfo($0, model: model)) }
             GeometryReader { geo in
                 ScrollView {
@@ -97,7 +121,7 @@ struct HomeScreen: View {
                             sectionList(infos)
                         }
                         .frame(maxWidth: 700)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, pageMargin)
                         .padding(.bottom, 24)
                     }
                     .animation(.easeInOut(duration: 0.8), value: phase)
@@ -106,7 +130,7 @@ struct HomeScreen: View {
                 // Once the photos scroll under it, the top bar takes the color of the ground instead of a gray frost.
                 .scrollEdgeEffectHidden(true, for: .top)
                 .overlay(alignment: .top) {
-                    SkyPalette(phase).ground
+                    SkyPalette(phase, dark: colorScheme == .dark).ground
                         .frame(height: geo.safeAreaInsets.top + 4)
                         .opacity(scrolledPastHero ? 1 : 0)
                         .ignoresSafeArea(edges: .top)
@@ -116,8 +140,8 @@ struct HomeScreen: View {
                     withAnimation(.easeOut(duration: 0.2)) { scrolledPastHero = past }
                 }
             }
-            // The clock, battery and button match the sky behind them, whether or not the iPhone is in Dark Mode.
-            .toolbarColorScheme(scrolledPastHero || phase == .night ? .dark : .light, for: .navigationBar)
+            // The clock, battery and button match the sky behind them. It is dark at night and in Dark Mode.
+            .toolbarColorScheme(scrolledPastHero || phase == .night || colorScheme == .dark ? .dark : .light, for: .navigationBar)
         }
         .navigationTitle("Sift")
         .navigationBarTitleDisplayMode(.inline)
@@ -145,7 +169,7 @@ struct HomeScreen: View {
                 SectionRow(info: entry.info, asset: model.cover(of: entry.item).flatMap(model.asset))
             }
             .buttonStyle(.plain)
-            if entry.item != found.last?.item { Divider().padding(.leading, 62) }
+            if entry.item != found.last?.item { Divider().padding(.leading, textSize.isAccessibilitySize ? 0 : 62) }
         }
         if model.analyzedCount > 0 && !empty.isEmpty {
             if !found.isEmpty { Divider() }
@@ -228,17 +252,22 @@ private struct SectionRow: View {
     let asset: PHAsset?
 
     var body: some View {
-        // Very large text needs the width, so the size moves under the name.
+        // Very large text needs the width, so the photo goes and the size moves under the name.
         let stacked = textSize.isAccessibilitySize, size = SectionInfo.size(info.bytes)
         HStack(spacing: 14) {
-            PhoneThumb(asset: asset, points: 48)
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .accessibilityHidden(true)
+            if !stacked {
+                PhoneThumb(asset: asset, points: 48)
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(info.title).font(.body.weight(.medium))
-                Text(SectionInfo.join("\(info.count.formatted()) \(info.unit)", stacked ? size : nil)).font(.subheadline).foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
+                Group {
+                    Text("\(info.count.formatted()) \(info.unit)").contentTransition(.numericText())
+                    if stacked, let size { Text(size) }
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if let size, !stacked {
@@ -256,25 +285,28 @@ private struct SectionRow: View {
 private struct HomeHero: View {
     @Environment(AppModel.self) private var model
     @Environment(ViewerState.self) private var viewer
+    @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .largeTitle) private var bigSize: CGFloat = 44
     let phase: SkyPhase
     let topInset: CGFloat
     let next: SidebarItem?
 
     var body: some View {
-        let palette = SkyPalette(phase)
+        let palette = SkyPalette(phase, dark: colorScheme == .dark)
         VStack(spacing: 0) {
             SkyScene(phase: phase)
                 .frame(height: topInset + 212)
                 .overlay(alignment: .bottom) { PhotoPile(ids: model.pile).padding(.bottom, 74) }
                 .overlay(alignment: .topLeading) {
-                    Text("Sift").font(.largeTitle.bold()).foregroundStyle(palette.title)
-                        .padding(.leading, 20).padding(.top, max(0, topInset - 46))
+                    Text("Sift").font(.largeTitle.bold()).dynamicTypeSize(...DynamicTypeSize.large).foregroundStyle(palette.title)
+                        // Centered on the button across from it.
+                        .frame(height: 44)
+                        .padding(.leading, pageMargin).padding(.top, max(0, topInset - 54))
                         .accessibilityAddTraits(.isHeader)
                 }
             message
                 .frame(maxWidth: 660, alignment: .leading)
-                .padding(.horizontal, 20).padding(.bottom, 22)
+                .padding(.horizontal, pageMargin).padding(.bottom, 22)
                 .frame(maxWidth: .infinity)
                 .foregroundStyle(.white)
                 .background(palette.ground)
@@ -292,7 +324,7 @@ private struct HomeHero: View {
                 let p = model.progress
                 Text(p.step).font(.title2.bold())
                 Text("\(p.done.formatted()) of \(p.total.formatted())").monospacedDigit().contentTransition(.numericText())
-                ProgressView(value: p.fraction).tint(.siftAmber).padding(.vertical, 6)
+                ProgressView(value: p.fraction).tint(SkyAccents(phase).button).padding(.vertical, 6)
                 Text(remainingText(p)).font(.footnote).foregroundStyle(.white.opacity(0.85))
             case .idle:
                 if model.analyzedCount == 0 && model.pendingCount > 0 {
@@ -349,11 +381,12 @@ private struct HomeHero: View {
     }
 }
 
-/// Apple's own glass, tinted with the sunset's amber.
+/// Apple's own glass, tinted for the time of day.
 struct MainButton: ViewModifier {
+    @Environment(\.skyPhase) private var phase
     var topPadding: CGFloat = 14
     func body(content: Content) -> some View {
-        content.buttonStyle(.glassProminent).tint(.siftAmber).controlSize(.large).padding(.top, topPadding)
+        content.buttonStyle(.glassProminent).tint(SkyAccents(phase).button).controlSize(.large).padding(.top, topPadding)
     }
 }
 
@@ -406,7 +439,7 @@ private struct ScanNotice: View {
             HStack(spacing: 12) {
                 Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button(action) { BackgroundScan.start(model) }.buttonStyle(.glassProminent)
+                Button(action) { BackgroundScan.start(model) }.buttonStyle(.glassProminent).skyFill()
             }
             Text(detail).font(.footnote).foregroundStyle(.secondary)
         }

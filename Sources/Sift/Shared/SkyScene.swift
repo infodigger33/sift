@@ -19,8 +19,15 @@ struct SkyPalette {
     /// Where the sun or moon sits, as a share of the scene's size.
     let sunAt: UnitPoint
 
-    init(_ phase: SkyPhase) {
+    /// `dark`: deeper colors for Dark Mode, with a sky white text shows up on.
+    init(_ phase: SkyPhase, dark: Bool) {
         switch phase {
+        case .sunrise where dark:
+            self.init(0x7A4A5A, 0xAD6A66, 0xFFE3B8, 0x8A4350, 0x173F47, 0xFFFFFF, UnitPoint(x: 0.17, y: 0.56))
+        case .day where dark:
+            self.init(0x1F5F8C, 0x357FAA, 0xFFE08A, 0x2F6E45, 0x103D31, 0xFFFFFF, UnitPoint(x: 0.85, y: 0.50))
+        case .sunset where dark:
+            self.init(0x8A3F2E, 0xBF633C, 0xFFDDA0, 0x86302C, 0x0A3A46, 0xFFFFFF, UnitPoint(x: 0.82, y: 0.54))
         case .sunrise:
             self.init(0xF7B9A5, 0xFCD9A0, 0xFFF6D6, 0xE07A6B, 0x23606B, 0x40181A, UnitPoint(x: 0.17, y: 0.56))
         case .day:
@@ -39,14 +46,61 @@ struct SkyPalette {
     }
 }
 
+/// Colors for buttons and for the pages without a landscape, one set for each part of the day.
+struct SkyAccents {
+    /// Quick Sift's background and the hill along its bottom. Dark enough for white text.
+    let stage, stageHill: Color
+    /// The main button, with dark text on it.
+    let button: Color
+    /// Links, icons and smaller filled buttons on white.
+    let link: UInt32
+    /// The same in Dark Mode: light enough to read on black, and a deeper one to put white text on.
+    let linkOnDark, fillOnDark: UInt32
+
+    init(_ phase: SkyPhase) {
+        switch phase {
+        case .sunrise: self.init(0x8E4257, 0x6C2D45, 0xFFB09A, 0xA8405A, 0xFFA3B1, 0xB1576F)
+        case .day: self.init(0x17557F, 0x103F61, 0xFFD84D, 0x1B6CA8, 0x7CC4F0, 0x2A78B0)
+        case .sunset: self.init(0x9A3B2B, 0x74271F, 0xFFB648, 0xB0461C, 0xFFA066, 0xB7582B)
+        case .night: self.init(0x14304D, 0x0B1F34, 0x9AD4F2, 0x24557F, 0x9AD4F2, 0x3979A6)
+        }
+    }
+
+    private init(_ stage: UInt32, _ stageHill: UInt32, _ button: UInt32, _ link: UInt32, _ linkOnDark: UInt32, _ fillOnDark: UInt32) {
+        self.stage = Color(rgb: stage); self.stageHill = Color(rgb: stageHill); self.button = Color(rgb: button)
+        self.link = link; self.linkOnDark = linkOnDark; self.fillOnDark = fillOnDark
+    }
+}
+
+/// Quick Sift's background: one flat color with a hill along the bottom.
+struct SkyStage: View {
+    let phase: SkyPhase
+
+    var body: some View {
+        let accents = SkyAccents(phase)
+        ZStack {
+            accents.stage
+            Ridge(start: 0.80, dips: [(0.22, 0.70, 0.46, 0.71, 1, 0.82)]).fill(accents.stageHill)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
+extension EnvironmentValues {
+    /// The part of the day the app is colored for. Set once at the top, so everything changes together.
+    @Entry var skyPhase: SkyPhase = .day
+}
+
 /// The landscape at the top of the home screen. Its bottom edge is all `ground`, so text can carry on below it.
 struct SkyScene: View {
     let phase: SkyPhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var risen = false
 
     var body: some View {
-        let palette = SkyPalette(phase)
+        let palette = SkyPalette(phase, dark: colorScheme == .dark)
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
             ZStack(alignment: .topLeading) {

@@ -54,6 +54,7 @@ struct QuickSiftScreen: View {
     @Environment(ViewerState.self) private var viewer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.skyPhase) private var phase
 
     /// The group on screen. Stays put while its photos animate away.
     @State private var current: PhotoCluster?
@@ -68,29 +69,36 @@ struct QuickSiftScreen: View {
     private enum Leaving { case no, kept, skipped }
 
     var body: some View {
-        TimelineView(.everyMinute) { time in
-            let palette = SkyPalette(SkyPhase.shown(at: time.date))
-            ZStack {
-                palette.ground.ignoresSafeArea()
-                if let current {
-                    group(current)
-                } else if model.phase == .loading || model.phase == .grouping {
-                    ProgressView(model.phase == .loading ? "Reading your library…" : "Finding duplicates…").controlSize(.large)
-                } else {
-                    finished
-                }
+        ZStack {
+            SkyStage(phase: phase).animation(.easeInOut(duration: 0.8), value: phase)
+            if let current {
+                group(current)
+            } else if model.phase == .loading || model.phase == .grouping {
+                ProgressView(model.phase == .loading ? "Reading your library…" : "Finding duplicates…").controlSize(.large)
+            } else {
+                finished
             }
-            .environment(\.colorScheme, .dark)
-            .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
-            .toolbarBackground(palette.ground, for: .navigationBar)
-            .toolbarBackgroundVisibility(textSize.isAccessibilitySize ? .visible : .automatic, for: .navigationBar)
-            .navigationSubtitle(current == nil ? "" : "\((session.handled.count + 1).formatted()) of \((session.handled.count + max(session.open.count, 1)).formatted())")
-            .onChange(of: session.open, initial: true) { if leaving == .no { sync() } }
         }
+        .environment(\.colorScheme, .dark)
+        .toolbarColorScheme(.dark, for: .navigationBar, .tabBar)
+        .toolbarBackground(SkyAccents(phase).stage, for: .navigationBar)
+        .toolbarBackgroundVisibility(textSize.isAccessibilitySize ? .visible : .automatic, for: .navigationBar)
+        .onChange(of: session.open, initial: true) { if leaving == .no { sync() } }
         .background(QueueWatcher())
         .navigationTitle("Quick Sift")
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
+            // On the same line as the title and the button.
+            if current != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    let done = session.handled.count
+                    Text("\((done + 1).formatted()) of \((done + max(session.open.count, 1)).formatted())")
+                        .font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.85))
+                        .fixedSize()
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Undo", systemImage: "arrow.uturn.backward", action: undo)
                     .tint(.white)
@@ -115,7 +123,7 @@ struct QuickSiftScreen: View {
             if textSize.isAccessibilitySize {
                 ScrollView {
                     content(cluster, big)
-                    note(cluster).padding(20)
+                    note(cluster).padding(pageMargin)
                 }
             } else {
                 content(cluster, big)
@@ -137,11 +145,12 @@ struct QuickSiftScreen: View {
                 }
                 .opacity(leaving == .no ? 1 : 0)
             }
+            // Large enough to read easily, small enough that a date stays on one line.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .layoutPriority(1)
             others(cluster)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, pageMargin)
         .padding(.top, 8)
     }
 
@@ -174,37 +183,50 @@ struct QuickSiftScreen: View {
             .gesture(swipe(cluster))
     }
 
+    /// The rest of the group, as big as the room under the big photo allows.
     private func others(_ cluster: PhotoCluster) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(Array(order.dropFirst().enumerated()), id: \.element) { i, id in
-                    let stays = keep.contains(id)
-                    VStack(spacing: 4) {
-                        QuickThumb(id: id, keep: stays)
-                            .contextMenu { menu(id, cluster) } preview: { PreviewImage(id: id).environment(model) }
-                            .onTapGesture { choose(id) }
-                            .accessibilityElement()
-                            .accessibilityLabel("Photo \(i + 2) of \(order.count)\(stays ? ", also kept" : ""). \(detail(id))")
-                            .accessibilityHint("Keeps this one instead")
-                            .accessibilityAddTraits(.isButton)
-                        Text(drawback(id, cluster) ?? " ")
-                            .font(.caption2).foregroundStyle(.white.opacity(0.75)).lineLimit(1).minimumScaleFactor(0.7)
-                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                            .frame(maxWidth: 83)
-                    }
-                    // The ones you don't keep drop away.
-                    .offset(y: leaving == .kept && !stays && !reduceMotion ? 120 : 0)
-                    .rotationEffect(.degrees(leaving == .kept && !stays && !reduceMotion ? (i.isMultiple(of: 2) ? -10 : 10) : 0))
-                    .opacity(leaving == .skipped || leaving == .kept && !stays ? 0 : 1)
-                }
+        let rest = Array(order.dropFirst())
+        let notes = rest.map { drawback($0, cluster) }
+        let labeled = notes.contains { $0 != nil }
+        return GeometryReader { geo in
+            let plan = ThumbPlan(count: rest.count, area: geo.size, label: labeled ? 20 : 0,
+                                 aspect: rest.first.flatMap(model.item).map { CGFloat(max($0.width, 1)) / CGFloat(max($0.height, 1)) } ?? 1)
+            let tiles = ForEach(Array(rest.enumerated()), id: \.element) { i, id in
+                other(id, i, size: plan.size, note: labeled ? notes[i] ?? " " : nil, in: cluster)
             }
-            .padding(.vertical, 3)
-            .frame(minWidth: 0, maxWidth: .infinity)
-            .containerRelativeFrame(.horizontal, alignment: .center) { width, _ in max(width, CGFloat(order.count - 1) * 93 - 10) }
+            if plan.scrolls {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(alignment: .top, spacing: ThumbPlan.gap) { tiles } }
+                    .scrollClipDisabled()
+            } else {
+                WrapLayout(spacing: ThumbPlan.gap, centered: true) { tiles }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
         }
-        .scrollClipDisabled()
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 104, maxHeight: textSize.isAccessibilitySize ? 200 : .infinity)
+        .frame(height: textSize.isAccessibilitySize ? 200 : nil)
+    }
+
+    private func other(_ id: String, _ i: Int, size: CGSize, note: String?, in cluster: PhotoCluster) -> some View {
+        let stays = keep.contains(id)
+        return VStack(spacing: 4) {
+            QuickThumb(id: id, keep: stays, size: size)
+                .contextMenu { menu(id, cluster) } preview: { PreviewImage(id: id).environment(model) }
+                .onTapGesture { choose(id) }
+                .accessibilityElement()
+                .accessibilityLabel("Photo \(i + 2) of \(order.count)\(stays ? ", also kept" : ""). \(detail(id))")
+                .accessibilityHint("Keeps this one instead")
+                .accessibilityAddTraits(.isButton)
+            if let note {
+                Text(note)
+                    .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.7)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
+                    .frame(width: size.width, height: 16)
+            }
+        }
+        // The ones you don't keep drop away.
+        .offset(y: leaving == .kept && !stays && !reduceMotion ? 120 : 0)
+        .rotationEffect(.degrees(leaving == .kept && !stays && !reduceMotion ? (i.isMultiple(of: 2) ? -10 : 10) : 0))
+        .opacity(leaving == .skipped || leaving == .kept && !stays ? 0 : 1)
     }
 
     private func buttons(_ cluster: PhotoCluster) -> some View {
@@ -215,7 +237,7 @@ struct QuickSiftScreen: View {
                 }
                 .buttonStyle(.glass).controlSize(.large)
                 Button { settle(cluster) } label: {
-                    Text(keep.count == 1 ? "Keep This One" : keep.count == order.count ? "Keep All \(keep.count)" : "Keep These \(keep.count)")
+                    Text(textSize.isAccessibilitySize ? (keep.count == 1 ? "Keep" : "Keep \(keep.count)") : keep.count == 1 ? "Keep This One" : keep.count == order.count ? "Keep All \(keep.count)" : "Keep These \(keep.count)")
                         .font(.headline).foregroundStyle(Color(rgb: 0x2B1408)).frame(maxWidth: .infinity)
                 }
                 .modifier(MainButton(topPadding: 0))
@@ -224,10 +246,10 @@ struct QuickSiftScreen: View {
             if !textSize.isAccessibilitySize { note(cluster) }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, pageMargin)
         .padding(.top, 10).padding(.bottom, 10)
         // Very large text scrolls, so it needs something to disappear behind.
-        .background { if textSize.isAccessibilitySize { SkyPalette(SkyPhase.shown(at: .now)).ground.ignoresSafeArea() } }
+        .background { if textSize.isAccessibilitySize { SkyAccents(phase).stageHill.ignoresSafeArea() } }
     }
 
     private func note(_ cluster: PhotoCluster) -> some View {
@@ -296,7 +318,10 @@ struct QuickSiftScreen: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 460)
-        .padding(.horizontal, 28)
+        .padding(.horizontal, pageMargin)
+        // The middle of the whole screen, not of the space between the bars.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .transition(.opacity)
     }
 
@@ -392,7 +417,7 @@ private struct PickTag: View {
         .lineLimit(1)
         .foregroundStyle(fact.setsApart && !fact.good ? Color(rgb: 0x2B1408) : .white)
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(!fact.setsApart ? .white.opacity(0.16) : fact.good ? Color(rgb: 0x1B8A3C) : .siftAmber, in: Capsule())
+        .background(!fact.setsApart ? .white.opacity(0.16) : fact.good ? Color(rgb: 0x187C35) : Color(rgb: 0xFFB648), in: Capsule())
         .accessibilityElement(children: .combine)
         .accessibilityHint(fact.help)
     }
@@ -418,7 +443,7 @@ private struct QuickPhoto: View {
                 Label(label, systemImage: "star.fill")
                     .font(.footnote.bold()).foregroundStyle(.white)
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color(rgb: 0x1B8A3C), in: Capsule())
+                    .background(Color(rgb: 0x187C35), in: Capsule())
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .padding(12)
             }
@@ -432,15 +457,48 @@ private struct QuickPhoto: View {
     }
 }
 
+/// How big the other photos can be in the space they have: one or two rows, or a row to scroll when there are many.
+private struct ThumbPlan {
+    static let gap: CGFloat = 10
+    let size: CGSize
+    let scrolls: Bool
+
+    init(count: Int, area: CGSize, label: CGFloat, aspect: CGFloat) {
+        let gap = Self.gap, smallest: CGFloat = 76
+        let shape = min(max(aspect, 0.7), 1.6)
+        func room(_ rows: CGFloat) -> CGFloat { (area.height - gap * (rows - 1)) / rows - label }
+        if count <= 1 {
+            // On its own it shows whole.
+            let height = max(smallest, min(room(1), area.width / shape))
+            size = CGSize(width: (height * shape).rounded(.down), height: height.rounded(.down)); scrolls = false
+            return
+        }
+        let rows: CGFloat = count >= 4 && room(2) >= smallest ? 2 : 1
+        let columns = CGFloat(count <= 3 ? count : Int((CGFloat(count) / rows).rounded(.up)))
+        let width = ((area.width - gap * (columns - 1)) / columns).rounded(.down)
+        let height = max(smallest, room(rows))
+        guard width >= smallest else {
+            let side = min(max(smallest, room(1)), 150).rounded(.down)
+            size = CGSize(width: side, height: side); scrolls = true
+            return
+        }
+        // Close to the photos' own shape, so not much is cut off.
+        // Small ones may be a bit taller, to use the room below them.
+        let fitted = min(height, width * max(1 / min(shape, 1), count >= 4 ? 1.35 : 1))
+        size = CGSize(width: min(width, max(smallest, fitted * max(shape, 1) * 1.25)).rounded(.down), height: fitted.rounded(.down)); scrolls = false
+    }
+}
+
 private struct QuickThumb: View {
     @Environment(AppModel.self) private var model
     let id: String
     let keep: Bool
+    let size: CGSize
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        PhoneThumb(asset: model.asset(id), points: 83)
-            .frame(width: 83, height: 83)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        PhoneThumb(asset: model.asset(id), points: max(size.width, size.height), aspect: size.width / size.height)
+            .frame(width: size.width, height: size.height)
             .clipShape(shape)
             .overlay { if keep { shape.strokeBorder(.green, lineWidth: 3) } }
             .overlay(alignment: .bottomLeading) { MediaBadge(item: model.item(id)).padding(5) }

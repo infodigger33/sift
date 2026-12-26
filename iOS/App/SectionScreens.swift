@@ -26,23 +26,25 @@ struct ClusterScreen: View {
     var body: some View {
         let info = SectionInfo(item, model: model)
         let list = sorted(clusters)
+        let empty = EmptyPage(title: model.isBusy ? "Still working…" : "Nothing found", symbol: info.symbol,
+                              text: model.pendingCount > 0 ? "Scan your library to find these." : "Your library looks clean here.")
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text(explanation).font(.subheadline).foregroundStyle(.secondary)
                 if list.isEmpty {
-                    ContentUnavailableView(model.isBusy ? "Still working…" : "Nothing found",
-                                           systemImage: info.symbol,
-                                           description: Text(model.pendingCount > 0 ? "Scan your library to find these." : "Your library looks clean here."))
-                        .padding(.top, 40)
+                    empty.inline
                 } else {
                     Text(info.detail)
                         .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                     ForEach(list) { PhoneClusterCard(cluster: $0) }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, pageMargin)
             .padding(.bottom, 24)
+            // Any larger and the explanation alone fills the screen.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
+        .overlay { if list.isEmpty { empty } }
         .navigationTitle(info.title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -92,19 +94,23 @@ struct ClusterScreen: View {
 
 struct PhoneClusterCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 23.5
+    /// Wider with very large text, so the notes under a photo don't break into one word per line.
+    private var tileWidth: CGFloat { textSize.isAccessibilitySize ? 220 : 130 }
     let cluster: PhotoCluster
 
     var body: some View {
         let keep = Set(model.keepers(in: cluster))
         let ids = model.arranged(cluster)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.groupTitle(ids)).font(.headline)
                     Text(model.groupSubtitle(cluster))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 8)
                 Menu {
                     if model.isKeeperOverridden(cluster) {
@@ -124,10 +130,16 @@ struct PhoneClusterCard: View {
                 WrapLayout(spacing: 6) { ForEach(tags, id: \.text) { PhoneTag(text: $0.text, symbol: $0.symbol, color: $0.color) } }
             }
 
-            Label {
+            // Flush with the title above, and centered on the text when it takes two lines.
+            HStack(spacing: 8) {
+                Image(systemName: model.isKeeperOverridden(cluster) ? "hand.point.up.left.fill" : "checkmark.seal.fill")
+                    .font(.title3).foregroundStyle(.green)
+                    // The seal has a sliver of space around it.
+                    .padding(.leading, -1.5)
+                    // Both icons take the same room, so the text starts at the same place on every card.
+                    .frame(minWidth: iconWidth, alignment: .leading)
+                    .accessibilityHidden(true)
                 Text(model.keepSummary(cluster)).fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: model.isKeeperOverridden(cluster) ? "hand.point.up.left.fill" : "checkmark.seal.fill").foregroundStyle(.green)
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -136,17 +148,13 @@ struct PhoneClusterCard: View {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(ids, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 5) {
-                            PhoneTile(id: id, list: ids, points: 130, cornerRadius: 12, isKeeper: keep.contains(id), cluster: cluster)
-                                .frame(width: 130)
+                            PhoneTile(id: id, list: ids, points: tileWidth, cornerRadius: 12, isKeeper: keep.contains(id), cluster: cluster)
+                                .frame(width: tileWidth)
                             FittingDate(date: model.item(id)?.created)
                                 .font(.caption2)
-                            WrapLayout(spacing: 4) {
-                                ForEach(model.facts(id, in: cluster), id: \.text) {
-                                    PhoneTag(text: $0.text, symbol: $0.symbol, color: $0.good ? .green : .secondary)
-                                }
-                            }
+                            CopyNotes(facts: model.facts(id, in: cluster))
                         }
-                        .frame(width: 130, alignment: .leading)
+                        .frame(width: tileWidth, alignment: .leading)
                     }
                 }
             }
@@ -158,8 +166,8 @@ struct PhoneClusterCard: View {
                 Button {
                     model.setMarked(keep, false)
                     model.markExtras(in: [cluster])
-                } label: { Text("Keep Best Only").frame(maxWidth: .infinity) }
-                    .buttonStyle(.glassProminent)
+                } label: { Text(textSize.isAccessibilitySize ? "Keep Best" : "Keep Best Only").frame(maxWidth: .infinity) }
+                    .buttonStyle(.glassProminent).skyFill()
             }
             .controlSize(.regular)
         }
@@ -175,6 +183,28 @@ struct PhoneClusterCard: View {
         if model.matchedByNameAndLength(cluster) { out.append(("Matched by name & length", "film.stack", .orange)) }
         if cluster.kind == .duplicate, let shift = model.timeZoneShift(ids) { out.append(("\(shift) apart · time zone", "clock", .purple)) }
         if ids.allSatisfy(model.isMarked) { out.append(("All marked", "exclamationmark.triangle.fill", .orange)) }
+        return out
+    }
+}
+
+/// How a copy compares, as a line of plain text: "JPEG, no location, smaller". Signs of the original are green.
+private struct CopyNotes: View {
+    let facts: [CopyFact]
+    private static let good = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemGreen : UIColor(Color(rgb: 0x1B7A37)) })
+
+    var body: some View {
+        if !facts.isEmpty { Text(line).font(.caption2).fixedSize(horizontal: false, vertical: true) }
+    }
+
+    private var line: AttributedString {
+        var out = AttributedString()
+        for (i, fact) in facts.enumerated() {
+            // The first word keeps its capital. Words that belong together stay on one line.
+            let words = i == 0 ? fact.text : fact.text.prefix(1).lowercased() + fact.text.dropFirst()
+            var part = AttributedString(words.replacingOccurrences(of: " ", with: "\u{A0}") + (i == facts.count - 1 ? "" : ", "))
+            part.foregroundColor = fact.good ? Self.good : .secondary
+            out += part
+        }
         return out
     }
 }
@@ -243,6 +273,41 @@ struct WrapLayout: Layout {
     }
 }
 
+/// What a page says when there's nothing on it, in the middle of the screen.
+struct EmptyPage: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    let title: String
+    let symbol: String
+    let text: String
+    /// The page also has an explanation at the top.
+    var textAbove = true
+
+    var body: some View {
+        if !textAbove || !textSize.isAccessibilitySize {
+            message
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The middle of the whole screen, not of the space between the bars.
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Very large text could run into the explanation, so there it goes below it instead.
+    var inline: some View { Inline(page: self) }
+
+    private var message: some View {
+        ContentUnavailableView(title, systemImage: symbol, description: Text(text))
+            .fixedSize(horizontal: false, vertical: true)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private struct Inline: View {
+        @Environment(\.dynamicTypeSize) private var textSize
+        let page: EmptyPage
+        var body: some View { if textSize.isAccessibilitySize { page.message.padding(.top, 24) } }
+    }
+}
+
 // MARK: - Photo lists
 
 struct GridScreen: View {
@@ -264,6 +329,8 @@ struct GridScreen: View {
         let info = SectionInfo(item, model: model)
         let ids = sort.map { model.sorted(base, by: $0) } ?? base
         let unmarked = ids.filter { !model.isMarked($0) }
+        let empty = EmptyPage(title: "Nothing here", symbol: info.symbol,
+                              text: model.pendingCount > 0 ? "Scan your library to find these." : "Nothing at this setting.")
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -287,12 +354,10 @@ struct GridScreen: View {
                             .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, pageMargin)
 
                 if ids.isEmpty {
-                    ContentUnavailableView("Nothing here", systemImage: info.symbol,
-                                           description: Text(model.pendingCount > 0 ? "Scan your library to find these." : "Nothing at this setting."))
-                        .padding(.top, 40)
+                    empty.inline
                 } else {
                     PhoneGrid(ids: ids,
                               badge: kind.map { k in { id in model.score(id).map { "\(Int(($0[k] * 100).rounded()))%" } } },
@@ -300,7 +365,9 @@ struct GridScreen: View {
                 }
             }
             .padding(.bottom, 24)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
+        .overlay { if ids.isEmpty { empty } }
         .navigationTitle(info.title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -347,8 +414,14 @@ struct MarkedScreen: View {
         }
         // The header takes the place of the navigation bar, so the title stays put beside the button.
         .toolbarVisibility(.hidden, for: .navigationBar)
+        .overlay { if ids.isEmpty { nothingMarked } }
         .navigationTitle("Marked")
         .safeAreaInset(edge: .bottom) { deleteButton(ids) }
+    }
+
+    private var nothingMarked: EmptyPage {
+        EmptyPage(title: "Nothing marked", symbol: "trash",
+                  text: "Tap photos in any section to mark them. They show up here to review before you delete them.", textAbove: false)
     }
 
     /// Stays at the top while the photos scroll.
@@ -369,27 +442,24 @@ struct MarkedScreen: View {
                 .buttonBorderShape(.circle)
                 .disabled(ids.isEmpty || model.isWorking)
             }
+            // Like Apple's own top bars, which stop growing here too.
+            .dynamicTypeSize(...DynamicTypeSize.large)
             if !ids.isEmpty {
                 Text("Tap a photo to unmark it. Deleted items go to Recently Deleted in Photos for 30 days.")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .multilineTextAlignment(.leading)
-        .padding(.horizontal, 16)
-        .padding(.top, 4).padding(.bottom, 12)
+        .padding(.horizontal, pageMargin)
+        .padding(.bottom, 12)
     }
 
     private func photos(_ ids: [String]) -> some View {
         ScrollView {
-            if ids.isEmpty {
-                ContentUnavailableView("Nothing marked", systemImage: "trash",
-                                       description: Text("Tap photos in any section to mark them. They show up here to review before you delete them."))
-                    .padding(.top, 80)
-            } else {
-                PhoneGrid(ids: ids).padding(.bottom, 24)
-            }
+            PhoneGrid(ids: ids).padding(.bottom, 24)
         }
     }
 
@@ -413,7 +483,7 @@ struct MarkedScreen: View {
             } message: {
                 Text("They move to Recently Deleted in Photos, where you can recover them for 30 days.")
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, pageMargin)
             .padding(.bottom, 8)
         }
     }
@@ -443,8 +513,8 @@ struct PhoneSettingsScreen: View {
                 Picker("Matching", selection: $model.settings.matching) {
                     ForEach(MatchingPreset.allCases) { Text($0.title).tag($0) }
                 }
-                Toggle("Find Similar Shots", isOn: $model.settings.findSimilar)
-                Toggle("Keep Several from Long Series", isOn: $model.settings.severalBest)
+                Toggle("Find Similar Shots", isOn: $model.settings.findSimilar).skyFill()
+                Toggle("Keep Several from Long Series", isOn: $model.settings.severalBest).skyFill()
                     .disabled(!model.settings.findSimilar)
             } header: {
                 Text("Duplicates")
@@ -453,9 +523,9 @@ struct PhoneSettingsScreen: View {
             }
 
             Section {
-                Toggle("Never Mark Favorites", isOn: $model.settings.protectFavorites)
-                Toggle("Download from iCloud if Needed", isOn: $model.settings.allowNetwork)
-                Toggle("Include Hidden Photos", isOn: $model.settings.includeHidden)
+                Toggle("Never Mark Favorites", isOn: $model.settings.protectFavorites).skyFill()
+                Toggle("Download from iCloud if Needed", isOn: $model.settings.allowNetwork).skyFill()
+                Toggle("Include Hidden Photos", isOn: $model.settings.includeHidden).skyFill()
             } header: {
                 Text("Scanning")
             } footer: {
@@ -476,10 +546,13 @@ struct PhoneSettingsScreen: View {
                 Button("Clear Scan Results…", role: .destructive) { confirmReset = true }
                     .disabled(model.isBusy)
             } footer: {
-                Text("\(model.analyzedCount.formatted()) of \(model.libraryCount.formatted()) items scanned · \(model.videoCount.formatted()) videos")
+                Text("\(model.analyzedCount.formatted()) of \(model.libraryCount.formatted()) items scanned · \(SectionInfo.plural(model.videoCount, "video"))")
             }
         }
+        // Any larger and the choices get cut off.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .navigationTitle("Settings")
+        .toolbarTitleDisplayMode(.inlineLarge)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             // Copy out of the shared location first: SQLite needs a file it can open directly.

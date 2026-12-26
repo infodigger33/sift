@@ -7,7 +7,9 @@ struct FittingDate: View {
     var body: some View {
         if let date {
             ViewThatFits(in: .horizontal) {
-                Text(date.formatted(date: .abbreviated, time: .shortened))
+                // A little tighter before it changes style, so the photos in a row read the same.
+                Text(full(date))
+                Text(full(date)).tracking(-0.3)
                 Text(date.formatted(date: .numeric, time: .shortened))
                 Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
                 Text(date.formatted(date: .numeric, time: .omitted))
@@ -18,5 +20,9 @@ struct FittingDate: View {
         } else {
             Text("No date").lineLimit(1)
         }
+    }
+
+    private func full(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .omitted) + ", " + date.formatted(date: .omitted, time: .shortened)
     }
 }

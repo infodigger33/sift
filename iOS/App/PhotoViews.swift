@@ -187,12 +187,13 @@ struct PhoneGrid: View {
     var onDismiss: ((String) -> Void)? = nil
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 200), spacing: 2)], spacing: 2) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 200), spacing: 6)], spacing: 6) {
             ForEach(ids, id: \.self) { id in
-                PhoneTile(id: id, list: ids, badge: badge?(id),
+                PhoneTile(id: id, list: ids, cornerRadius: 10, badge: badge?(id),
                           onDismiss: onDismiss.map { f in { f(id) } })
             }
         }
+        .padding(.horizontal, pageMargin)
     }
 }
 

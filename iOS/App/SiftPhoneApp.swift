@@ -45,9 +45,28 @@ struct ViewerSession: Identifiable {
     let start: Int
 }
 
+/// Keeps the time of day, so every screen changes color together.
 struct PhoneRoot: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var phase = SkyPhase.shown(at: .now)
+
+    var body: some View {
+        PhoneTabs(phase: phase)
+            // Checks when you open the app, then every half minute while it's open.
+            .task(id: scenePhase) {
+                while scenePhase == .active, !Task.isCancelled {
+                    let now = SkyPhase.shown(at: .now)
+                    if now != phase { withAnimation(.easeInOut(duration: 0.8)) { phase = now } }
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
+    }
+}
+
+private struct PhoneTabs: View {
     @Environment(AppModel.self) private var model
     @Environment(ViewerState.self) private var viewer
+    let phase: SkyPhase
 
     var body: some View {
         @Bindable var viewer = viewer
@@ -68,8 +87,8 @@ struct PhoneRoot: View {
                         NavigationStack { PhoneSettingsScreen() }
                     }
                 }
-                // Teal wouldn't show against Quick Sift's own teal.
-                .tint(viewer.tab == .quickSift ? .siftAmber : .siftTeal)
+                // Quick Sift is dark, so its tab takes the bright color.
+                .tint(viewer.tab == .quickSift ? SkyAccents(phase).button : .siftTint(phase))
             } else {
                 PhoneWelcome()
             }
@@ -81,7 +100,8 @@ struct PhoneRoot: View {
                 .padding(viewer.tab == .quickSift ? .top : .bottom, toastInset)
         }
         .animation(.snappy, value: model.toast)
-        .tint(.siftTeal)
+        .tint(.siftTint(phase))
+        .environment(\.skyPhase, phase)
         .fullScreenCover(item: $viewer.session) { PhotoPager(session: $0) }
         // A long first scan shouldn't stop because the screen went to sleep.
         .onChange(of: model.phase) { _, phase in
@@ -90,7 +110,7 @@ struct PhoneRoot: View {
     }
 }
 
-private extension PhoneRoot {
+private extension PhoneTabs {
     var toastInset: CGFloat {
         guard model.isAuthorized else { return 12 }
         switch viewer.tab {
@@ -107,11 +127,14 @@ struct ToastView: View {
 
     var body: some View {
         if let toast = model.toast {
-            Label(toast.message, systemImage: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            HStack(spacing: 8) {
+                Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").accessibilityHidden(true)
+                Text(toast.message)
+            }
                 .font(.subheadline)
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                .padding(.horizontal, 16)
+                .padding(.horizontal, pageMargin)
                 .transition(.move(edge: edge).combined(with: .opacity))
                 .onTapGesture { model.toast = nil }
                 .id(toast.id)
@@ -121,6 +144,7 @@ struct ToastView: View {
 
 struct PhoneWelcome: View {
     @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .subheadline) private var iconWidth: CGFloat = 22
 
     var body: some View {
         VStack(spacing: 22) {
@@ -130,16 +154,17 @@ struct PhoneWelcome: View {
                 .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
                 .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
             Text("Sift").font(.largeTitle.bold())
-            Text("Find duplicates, screenshots and accidental photos in your library, then delete them in one go.")
+            Text("Find duplicates, screenshots and accidental photos, then delete them in one go.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 12) {
-                Label("Everything is analyzed on this iPhone. Nothing is uploaded.", systemImage: "lock.shield")
-                Label("Nothing is deleted until you review it and confirm.", systemImage: "hand.raised")
-                Label("Deleted photos go to Recently Deleted for 30 days.", systemImage: "arrow.uturn.backward")
+                promise("Everything is analyzed on this iPhone. Nothing is uploaded.", "lock.shield")
+                promise("Nothing is deleted until you review it and confirm.", "hand.raised")
+                promise("Deleted photos go to Recently Deleted for 30 days.", "arrow.uturn.backward")
             }
             .font(.subheadline)
             .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             Spacer()
             if model.authorization == .denied || model.authorization == .restricted {
@@ -148,14 +173,22 @@ struct PhoneWelcome: View {
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
-                .buttonStyle(.glassProminent).controlSize(.large)
+                .buttonStyle(.glassProminent).skyFill().controlSize(.large)
             } else {
                 Button { Task { await model.connect() } } label: {
                     Text("Connect to Photos").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent).controlSize(.large)
+                .buttonStyle(.glassProminent).skyFill().controlSize(.large)
             }
         }
-        .padding(28)
+        .padding(.horizontal, pageMargin).padding(.vertical, 28)
+    }
+
+    /// Icons differ in width, so they get a column of their own and the text lines up.
+    private func promise(_ text: String, _ symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).frame(width: iconWidth).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
