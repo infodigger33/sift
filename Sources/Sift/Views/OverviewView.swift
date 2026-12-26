@@ -126,7 +126,9 @@ private struct OverviewHero: View {
         } else {
             big(bytes > 0 ? Format.bytes(bytes) : ids.count.formatted())
                 .contentTransition(.numericText()).animation(.snappy, value: bytes)
-            Text(bytes > 0 ? "you could clear" : ids.count == 1 ? "item you could clear" : "items you could clear").font(.title3)
+            Text(bytes > 0 ? TotalLine.shared.text : ids.count == 1 ? "item you could clear" : "items you could clear").font(.title3)
+                // Said plainly out loud, where a joke would leave you guessing what the number is.
+                .accessibilityLabel(bytes > 0 ? TotalLines.plain : ids.count == 1 ? "item you could clear" : "items you could clear")
         }
     }
 

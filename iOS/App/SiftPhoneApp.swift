@@ -53,6 +53,8 @@ struct PhoneRoot: View {
 
     var body: some View {
         PhoneTabs(phase: phase)
+            // While you're away, so it never changes in front of you.
+            .onChange(of: scenePhase) { _, now in if now == .background { TotalLine.shared.change() } }
             // Checks when you open the app, then every half minute while it's open.
             .task(id: scenePhase) {
                 while scenePhase == .active, !Task.isCancelled {

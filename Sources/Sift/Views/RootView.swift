@@ -16,6 +16,7 @@ struct RootView: View {
         }
         .tint(.siftTint(phase))
         .environment(\.skyPhase, phase)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in TotalLine.shared.changeIfAwayAWhile() }
         // Keeps the time of day, so every page changes color together.
         .task {
             while !Task.isCancelled {

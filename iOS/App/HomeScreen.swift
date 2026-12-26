@@ -231,7 +231,9 @@ private struct HomeHero: View {
                 .font(.system(size: bigSize, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText()).animation(.snappy, value: bytes)
-            Text(bytes > 0 ? "you could clear" : ids.count == 1 ? "item you could clear" : "items you could clear")
+            Text(bytes > 0 ? TotalLine.shared.text : ids.count == 1 ? "item you could clear" : "items you could clear")
+                // Said plainly out loud, where a joke would leave you guessing what the number is.
+                .accessibilityLabel(bytes > 0 ? TotalLines.plain : ids.count == 1 ? "item you could clear" : "items you could clear")
         }
         // Groups go through Quick Sift; once those are settled, straight to the next section with something in it.
         if model.hasOpenGroups {
