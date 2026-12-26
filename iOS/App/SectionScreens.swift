@@ -431,7 +431,7 @@ struct MarkedScreen: View {
             // Like Apple's own top bars, which stop growing here too.
             .dynamicTypeSize(...DynamicTypeSize.large)
             if !ids.isEmpty {
-                Text("Tap a photo to unmark it. Deleted items go to Recently Deleted in Photos for 30 days.")
+                Text((model.markedElsewhereNote.map { $0 + " " } ?? "") + "Tap a photo to unmark it. Deleted items go to Recently Deleted in Photos for 30 days.")
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -465,10 +465,11 @@ struct MarkedScreen: View {
             .controlSize(.large)
             .disabled(model.isWorking)
             .confirmationDialog("Delete \(model.describe(ids))?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete \(model.describe(ids).capitalized)", role: .destructive) { Task { await model.deleteMarked() } }
+                Button("Delete \(model.describe(ids).capitalized)", role: .destructive) { Task { await model.deleteMarked(ids) } }
             } message: {
-                Text("They move to Recently Deleted in Photos, where you can recover them for 30 days.")
+                Text((model.markedElsewhereNote.map { $0 + "\n\n" } ?? "") + "They move to Recently Deleted in Photos, where you can recover them for 30 days.")
             }
+            .onChange(of: confirmDelete) { model.isConfirming = confirmDelete }
             .padding(.horizontal, pageMargin)
             .padding(.bottom, 8)
         }
@@ -518,11 +519,11 @@ struct PhoneSettingsScreen: View {
                 Text("Sift only needs a small preview of each photo. With Optimize iPhone Storage on, some previews come from iCloud.")
             }
 
+            SyncSection()
+
             Section {
                 Button("Import Results from Mac…") { importing = true }
                     .disabled(model.isBusy || model.isScanning)
-            } header: {
-                Text("Mac")
             } footer: {
                 Text("On your Mac, choose Library › Export Results for iPhone and AirDrop the file here. Photos the Mac already checked won't need scanning again.")
             }
@@ -557,6 +558,39 @@ struct PhoneSettingsScreen: View {
             Button("Clear Results", role: .destructive) { model.resetAnalysis() }
         } message: {
             Text("Your photos aren't touched. Sift will need to scan your library again.")
+        }
+    }
+}
+
+/// Sharing your choices with Sift on the Mac.
+private struct SyncSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var choosing = false
+
+    var body: some View {
+        Section {
+            if model.sync.isOn {
+                LabeledContent("Last Synced") {
+                    TimelineView(.periodic(from: .now, by: 15)) { _ in Text(model.sync.lastSyncedText) }
+                }
+                if let problem = model.sync.problem {
+                    Text(problem).foregroundStyle(.orange)
+                    Button("Choose Folder Again…") { choosing = true }
+                }
+                Button("Stop Syncing") { model.setSync(false) }
+            } else {
+                Button("Sync with Mac…") { choosing = true }
+            }
+        } header: {
+            Text("Mac")
+        } footer: {
+            Text(model.sync.isOn
+                 ? "Your marks, the copies you chose to keep and the groups you hid stay the same on both. Syncing never deletes anything."
+                 : "Keeps your marks, the copies you chose to keep and the groups you hid the same on both. Turn on syncing in Sift's settings on your Mac first, then choose the folder named Sift in iCloud Drive here. Your photos aren't shared, only your choices.")
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            guard case .success(let url) = result else { return }
+            if let problem = model.sync.use(folder: url) { model.showToast(problem, isError: true) } else { model.setSync(true) }
         }
     }
 }

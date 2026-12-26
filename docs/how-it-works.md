@@ -72,12 +72,26 @@ build.sh signs with your Apple Development certificate when one is installed, so
   IDs, and a result is only used if the photo's size, dates, edit state and length are the same on both devices.
   Photos not in iCloud Photos are scanned on the phone as usual.
 
+## Syncing choices
+
+Turn it on in Sift's settings on the Mac, then choose the folder it made (iCloud Drive › Sift) in Settings on the iPhone.
+This works without a paid developer account, which Apple's own app syncing needs.
+
+- Each device writes one file, `Choices from … .json`, with only its own choices, and reads the others'. Two devices never
+  write to the same file. It holds marks, kept copies, "Not duplicates" and "Not junk", when each was chosen, and the names
+  iCloud Photos uses for the photos. No pictures, file names or places.
+- For each photo or group the latest choice counts (`ChoiceBook.swift`). A tie is never marked.
+- Photos are matched only by iCloud's own record, never by what they look like, so a choice can't land on another copy.
+- If one device marked one copy and another device the other, Sift unmarks the best one, so a group is never lost that way.
+- Nothing changes while Sift asks whether to delete, and only the photos you were asked about are deleted.
+- `SIFT_SYNC_FOLDER=/folder` together with `SIFT_DEMO` shares choices through that folder, for testing.
+
 ## Project layout and testing
 
 - `Sources/SiftCore`: image analysis, junk scoring and grouping. It has no Photos dependency, so it can be tested.
 - `Sources/Sift`: the SwiftUI app (PhotoKit, SQLite cache, views).
 - `Sources/sift-probe`: `swift run sift-probe analyze <folder>` prints metrics, scores and duplicate groups for image files. `sift-probe variants <image> <outdir>` writes blurred, dark and re-encoded test copies of an image.
-- `swift test` runs the core tests (67).
+- `swift test` runs the core tests (83).
 - `bash build.sh --no-install` leaves a copy in `build/test.noindex` instead of replacing the one in Applications.
 - `SIFT_HIDE_PHOTOS=1` shows every picture as colour blocks, for checking the layout without showing anyone's photos.
   In this mode Sift is read-only: marks and settings aren't saved, and nothing can be deleted.

@@ -225,14 +225,16 @@ private struct DeleteConfirmation: ViewModifier {
     @Binding var isPresented: Bool
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Delete \(model.describe(Array(model.marked)))?", isPresented: $isPresented, titleVisibility: .visible) {
-            Button("Delete \(model.describe(Array(model.marked)).capitalized)", role: .destructive) {
-                Task { await model.deleteMarked() }
+        let ids = Array(model.marked)
+        content.confirmationDialog("Delete \(model.describe(ids))?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Delete \(model.describe(ids).capitalized)", role: .destructive) {
+                Task { await model.deleteMarked(ids) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("They'll move to Recently Deleted in Photos, where you can recover them for 30 days. With iCloud Photos on, they're removed from your other devices too. Photos will ask you to confirm once more.")
+            Text((model.markedElsewhereNote.map { $0 + "\n\n" } ?? "") + "They'll move to Recently Deleted in Photos, where you can recover them for 30 days. With iCloud Photos on, they're removed from your other devices too. Photos will ask you to confirm once more.")
         }
+        .onChange(of: isPresented) { model.isConfirming = isPresented }
     }
 }
 

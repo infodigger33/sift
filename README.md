@@ -20,17 +20,19 @@ I imported my Google Photos into Apple Photos and ended up with a lot of duplica
 - **Groups similar shots** and suggests the best of a series, based on faces, open eyes, sharpness and light.
 - **Finds accidental photos**, with a slider for how strict to be.
 - **Keeps screenshots, receipts and documents** in their own lists.
+- **Stays in step on Mac and iPhone.** What you mark, keep or hide on one shows up on the other.
 
 ## Safe and private
 
-- Everything is analyzed on your own device. Sift doesn't upload anything.
+- Everything is analyzed on your own device. Your photos never leave it.
+- Syncing between Mac and iPhone is off until you turn it on. It shares only your choices, through a small file in your own iCloud Drive, and never deletes anything.
 - Nothing is deleted until you review it and confirm. Deleted photos go to Recently Deleted in Photos, where you can get them back for 30 days.
 
 ## How it works
 
 Finding a match happens in steps. A quick fingerprint of each picture narrows down what could be a copy, then each pair is checked on shape, brightness, detail and Apple's Vision framework. Close calls get compared up close, block by block. That last step is what keeps two screenshots of the same app a minute apart from being called duplicates.
 
-It's written in Swift and SwiftUI, and both apps share the same scanning code. There are 67 automated tests for the matching and scoring. The details are in [How Sift works](docs/how-it-works.md).
+It's written in Swift and SwiftUI, and both apps share the same scanning code. There are 83 automated tests for the matching and scoring. The details are in [How Sift works](docs/how-it-works.md).
 
 ## Try it
 

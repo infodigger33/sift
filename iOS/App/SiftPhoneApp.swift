@@ -15,6 +15,7 @@ struct SiftPhoneApp: App {
                 .environment(quickSift)
                 .task {
                     await model.start()
+                    if DemoLibrary.isOn { model.scan() }
                     // Results copied in from the Mac (see README): import once, then remove the file.
                     let pickup = SupportFolder.url.appendingPathComponent(AppModel.sharedResultsName)
                     if FileManager.default.fileExists(atPath: pickup.path), await model.importResults(from: pickup) != nil {
@@ -48,6 +49,7 @@ struct ViewerSession: Identifiable {
 
 /// Keeps the time of day, so every screen changes color together.
 struct PhoneRoot: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var phase = SkyPhase.shown(at: .now)
 
@@ -55,6 +57,22 @@ struct PhoneRoot: View {
         PhoneTabs(phase: phase)
             // While you're away, so it never changes in front of you.
             .onChange(of: scenePhase) { _, now in if now == .background { TotalLine.shared.change() } }
+            // Choices from your Mac: when you open the app, then every half minute while it's open.
+            .task(id: scenePhase) {
+                if scenePhase == .active { await model.dropMissing() }
+                while scenePhase == .active, !Task.isCancelled {
+                    await model.syncNow()
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
+            // Sends what you just did before iOS pauses Sift.
+            .onChange(of: scenePhase) { _, now in
+                guard now == .background, model.sync.isOn else { return }
+                var task = UIBackgroundTaskIdentifier.invalid
+                func finish() { if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid } }
+                task = UIApplication.shared.beginBackgroundTask { finish() }
+                Task { await model.syncNow(); finish() }
+            }
             // Checks when you open the app, then every half minute while it's open.
             .task(id: scenePhase) {
                 while scenePhase == .active, !Task.isCancelled {

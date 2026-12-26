@@ -12,6 +12,16 @@ struct SiftApp: App {
                 .frame(minWidth: 1000, minHeight: 660)
                 // Demo pictures show the buttons in color even when the window is behind others.
                 .transformEnvironment(\.controlActiveState) { if DemoLibrary.isOn { $0 = .key } }
+                // Choices from your iPhone, about as soon as they arrive.
+                .task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(30))
+                        await model.syncNow()
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    Task { await model.dropMissing(); await model.syncNow() }
+                }
                 .task {
                     await model.start()
                     if DemoLibrary.isOn { model.scan() }

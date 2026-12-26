@@ -206,9 +206,12 @@ struct MarkedView: View {
         Page(empty: ids.isEmpty ? EmptyState(message: "Nothing marked yet", symbol: "tray", detail: "Click photos in any section to mark them.", needsScan: false) : nil) {
             PageHeader(title: "Marked for Deletion",
                        subtitle: "Everything you've marked, from every section. Click a photo to unmark it. When you're happy, delete them all at once. They go to Recently Deleted in Photos for 30 days.")
+            if let note = model.markedElsewhereNote {
+                Text(note)
+            }
             if !ids.isEmpty {
                 ActionBar {
-                    StatLabel(count: ids.count, unit: ids.count == 1 ? "photo" : "photos", bytes: model.markedBytes)
+                    StatLabel(count: ids.count, unit: model.describe(ids).split(separator: " ").last.map(String.init) ?? "items", bytes: model.markedBytes)
                 } trailing: {
                     if model.isWorking { ProgressView().controlSize(.small) }
                     Picker("Sort", selection: $sort) { ForEach(PhotoSort.allCases) { Text($0.rawValue).tag($0) } }
@@ -233,5 +236,6 @@ struct MarkedView: View {
         } message: {
             Text("Nothing is deleted. In Photos, open the album, select all (⌘A) and press ⌘⌫ to delete them there.")
         }
+        .onChange(of: confirmAlbum) { model.isConfirming = confirmAlbum }
     }
 }

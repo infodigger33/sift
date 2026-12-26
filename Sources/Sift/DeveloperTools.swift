@@ -23,6 +23,8 @@ enum DeveloperTools {
         var scan: Bool? = nil
         /// Items to open the way the large preview does: load the picture, or play the video without sound.
         var previews: [String]? = nil
+        /// Check that every item can be found again by its iCloud name, and the members of hidden groups in particular.
+        var names: Bool? = nil
     }
     struct Answer: Codable {
         var pairs: [PairDifference?] = []
@@ -32,6 +34,7 @@ enum DeveloperTools {
         var blur: [String: [BlurMeasure]] = [:]
         var rates: [String: Double] = [:]
         var previews: [String: String] = [:]
+        var names: [String: Int] = [:]
     }
 
     /// Opens one item like PhotoViewer does and says how that went.
@@ -84,6 +87,17 @@ enum DeveloperTools {
             return PairCheck.compare(x, y, quarterTurns: pair.count > 2 ? Int(pair[2]) ?? 0 : 0)
         }
         lap("pairs")
+        if request.names == true {
+            let ids = Array(model.items.keys), hidden = Set(model.dismissedClusters.compactMap(GroupKey.init(clusterID:)).flatMap(\.members))
+            answer.names = await Task.detached {
+                let names = PhotoLibrary.cloudNames(for: ids), found = PhotoLibrary.photos(named: Array(names.values))
+                func same(_ id: String) -> Bool { names[id].flatMap { found[$0] } == id }
+                return ["items": ids.count, "named": names.count, "different names": Set(names.values).count, "found": found.count,
+                        "same photo": ids.count(where: same), "wrong photo": ids.count { id in names[id].flatMap { found[$0] }.map { $0 != id } ?? false },
+                        "in hidden groups": hidden.count, "of those the same photo": hidden.count(where: same)]
+            }.value
+            lap("names")
+        }
         let shots = await concurrent(request.shots) { id -> ShotQuality? in
             guard let a = await model.asset(id),
                   let image = await PhotoLibrary.shared.analysisImage(for: a, side: 1024, allowNetwork: true, timeout: 40) else { return nil }
@@ -270,6 +284,15 @@ extension DeveloperTools {
                 let groups = words.contains("videos") ? model.videoDuplicates : words.contains("similar") ? model.similar : model.duplicates
                 let n = Int(numbers.first ?? 0)
                 if groups.indices.contains(n) { preview.compare = CompareSession(groups[n], model: model) }
+            case "notcopies", "settle", "markall":   // notcopies videos 0: what the buttons of that group do. Made-up pictures only.
+                guard DemoLibrary.isOn else { break }
+                let groups = words.contains("videos") ? model.videoDuplicates : words.contains("similar") ? model.similar : model.duplicates
+                let n = Int(numbers.first ?? 0)
+                if words[0] == "markall" { model.markExtras(in: groups) } else if groups.indices.contains(n) {
+                    let c = groups[n]
+                    if words[0] == "settle" { _ = model.settle(c, keeping: [c.memberIDs[Int(numbers.last ?? 0)]]) } else { model.dismissCluster(c) }
+                }
+            case "showagain" where DemoLibrary.isOn: model.resetDismissed()
             case "uncompare": preview.compare = nil
             case "size" where numbers.count == 2:
                 main()?.setFrame(NSRect(x: 100, y: 100, width: numbers[0], height: numbers[1]), display: true)
@@ -296,7 +319,7 @@ extension DeveloperTools {
             case "quit": NSApp.terminate(nil)
             case "report":
                 let item = preview.peek.flatMap { model.item($0.id) }
-                print("active \(NSApp.isActive) key \(main()?.isKeyWindow == true) peek \(item == nil ? "none" : item!.isVideo ? "video" : item!.isLivePhoto ? "live" : "photo") · marked \(model.marked.count) · large preview \(preview.session != nil)")
+                print("active \(NSApp.isActive) key \(main()?.isKeyWindow == true) peek \(item == nil ? "none" : item!.isVideo ? "video" : item!.isLivePhoto ? "live" : "photo") · marked \(model.marked.count) · large preview \(preview.session != nil) · groups \(model.duplicates.count)/\(model.videoDuplicates.count)/\(model.similar.count) · \(model.markedElsewhereNote ?? "none from elsewhere") · asking \(model.isConfirming), question open \(main()?.attachedSheet != nil)")
                 fflush(stdout)
             default: print("unknown step \(step)")
             }

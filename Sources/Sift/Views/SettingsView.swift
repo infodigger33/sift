@@ -24,6 +24,13 @@ struct SettingsView: View {
                     .disabled(!model.settings.findSimilar)
             }
 
+            Section("iPhone") {
+                Toggle("Sync choices with your iPhone", isOn: Binding(get: { model.sync.isOn }, set: { model.setSync($0) }))
+                Text("Keeps your marks, the copies you chose to keep and the groups you hid the same on both. They're shared through a small file in a folder named Sift in your iCloud Drive. Your photos aren't shared, and syncing never deletes anything.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if model.sync.isOn { SyncStatus() }
+            }
+
             Section("Accidental photo sensitivity") {
                 ForEach(JunkKind.allCases) { kind in
                     LabeledContent(kind.title) {
@@ -60,6 +67,22 @@ struct SettingsView: View {
             Button("Clear Cache", role: .destructive) { model.resetAnalysis() }
         } message: {
             Text("Your photos are not affected. The next scan analyzes every photo again.")
+        }
+    }
+}
+
+private struct SyncStatus: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        LabeledContent("Last synced") {
+            TimelineView(.periodic(from: .now, by: 15)) { _ in Text(model.sync.lastSyncedText) }
+        }
+        if let problem = model.sync.problem {
+            Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        } else if model.sync.others.isEmpty {
+            Text("On your iPhone, open Settings in Sift, tap Sync with Mac and choose the folder named Sift in iCloud Drive.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

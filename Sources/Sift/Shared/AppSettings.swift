@@ -80,6 +80,14 @@ struct SavedState: Codable {
     var keeperOverrides: [String: String]?
     /// Group id -> the photos you chose to keep. Replaces `keeperOverrides`.
     var pickOverrides: [String: [String]]?
+    /// When each choice was made on this device, for sharing with your other devices.
+    var book: ChoiceBook?
+    /// Marked photo -> the other device it was marked on.
+    var markedBy: [String: String]?
+    /// iCloud's names for the photos in `book`, also for ones that have been deleted since.
+    var cloudNames: [String: String]?
+    /// The latest known choices of your other devices, by iCloud's names for photos.
+    var others: [String: ChoiceBook]?
 
     static var url: URL {
         let base = SupportFolder.url
@@ -97,7 +105,7 @@ enum SupportFolder {
     static let url: URL = {
         let fm = FileManager.default
         if DemoLibrary.isOn {
-            let own = fm.temporaryDirectory.appendingPathComponent("Sift Demo", isDirectory: true)
+            let own = fm.temporaryDirectory.appendingPathComponent(DeviceSync.testFolder == nil ? "Sift Demo" : "Sift Demo Sync", isDirectory: true)
             try? fm.createDirectory(at: own, withIntermediateDirectories: true)
             return own
         }

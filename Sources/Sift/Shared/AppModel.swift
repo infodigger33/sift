@@ -94,13 +94,61 @@ final class AppModel {
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var loaded = false
 
+    // MARK: Sharing choices with your other devices
+    let sync = DeviceSync()
+    /// True while you're being asked whether to delete, so what you agree to can't change under you.
+    @ObservationIgnored var isConfirming = false
+    /// Marked photo -> the other device it was marked on.
+    private(set) var markedBy: [String: String] = [:]
+    /// The latest known choices of each other device, by iCloud's names for photos. Kept, so nothing changes back when
+    /// iCloud can't be reached.
+    @ObservationIgnored private var others: [String: ChoiceBook] = [:]
+    /// Every choice made on this device.
+    @ObservationIgnored private var book: ChoiceBook
+    /// The choices as last written down in `book`, to see what changed.
+    @ObservationIgnored private var noted: Choices
+    @ObservationIgnored private var notedBook: ChoiceBook
+    /// The latest choice known from any device. New ones always come after it, even if a clock is off.
+    @ObservationIgnored private var latestSeen = Date.distantPast
+    @ObservationIgnored private var cloudNames: [String: String] = [:]
+    @ObservationIgnored private var cloudPhotos: [String: String] = [:]
+    /// Photos already looked up. Done again when the library is read again.
+    @ObservationIgnored private var named: Set<String> = []
+    @ObservationIgnored private var unknownNames: Set<String> = []
+    @ObservationIgnored private var adopted: [ChoiceBook] = []
+    @ObservationIgnored private var isSyncing = false
+    @ObservationIgnored private var syncSoon: Task<Void, Never>?
+
+    private struct Choices {
+        var marked: Set<String>, junk: Set<String>, clusters: Set<String>, picks: [String: [String]]
+    }
+
     init() {
         let saved = SavedState.load()
         marked = saved.marked
         dismissedJunk = saved.dismissedJunk
         dismissedClusters = saved.dismissedClusters
         lastScan = saved.lastScan
-        pickOverrides = (saved.keeperOverrides ?? [:]).mapValues { [$0] }.merging(saved.pickOverrides ?? [:]) { _, new in new }
+        markedBy = saved.markedBy ?? [:]
+        others = saved.others ?? [:]
+        cloudNames = saved.cloudNames ?? [:]
+        let picks = (saved.keeperOverrides ?? [:]).mapValues { [$0] }.merging(saved.pickOverrides ?? [:]) { _, new in new }
+        noted = Choices(marked: saved.marked, junk: saved.dismissedJunk, clusters: saved.dismissedClusters, picks: picks)
+        book = saved.book ?? Self.firstBook(saved, picks)
+        notedBook = book
+        pickOverrides = picks
+        latestSeen = book.latest ?? .distantPast
+    }
+
+    /// Choices from before Sift kept track of when they were made: any later one counts more.
+    private static func firstBook(_ saved: SavedState, _ picks: [String: [String]]) -> ChoiceBook {
+        let old = Date(timeIntervalSinceReferenceDate: 0)
+        var book = ChoiceBook(device: UUID().uuidString, name: DeviceSync.deviceName)
+        for id in saved.marked { book.marks[id] = Dated(true, old) }
+        for id in saved.dismissedJunk { book.notJunk[id] = old }
+        for id in saved.dismissedClusters { if let key = GroupKey(clusterID: id) { book.notDuplicates[key] = old } }
+        for (id, keep) in picks { if let key = GroupKey(clusterID: id) { book.keeps[key] = Dated(keep, old) } }
+        return book
     }
 
     var isAuthorized: Bool { authorization == .authorized || authorization == .limited }
@@ -146,11 +194,13 @@ final class AppModel {
         scores = records.mapValues { Self.score($0, shots[$0.id]) }
         // Forget decisions about photos that no longer exist.
         marked.formIntersection(items.keys)
+        named = []; unknownNames = []; adopted = []
         loaded = true
         updateCounts()
         rebuildJunk()
         phase = .idle
         await regroup()
+        Task { await syncNow() }
     }
 
     private func updateCounts() {
@@ -400,13 +450,15 @@ final class AppModel {
     }
 
     private func applyClusters(duplicates: [PhotoCluster], similar: [PhotoCluster], videos: [PhotoCluster]) {
-        self.duplicates = duplicates.filter { !dismissedClusters.contains($0.id) }
+        let hidden = HiddenGroups(dismissedClusters.compactMap(GroupKey.init(clusterID:)))
+        self.duplicates = duplicates.filter { !hidden.contains($0) }
             .sorted { (latestDate($0) ?? .distantPast) > (latestDate($1) ?? .distantPast) }
-        self.videoDuplicates = videos.filter { !dismissedClusters.contains($0.id) }
+        self.videoDuplicates = videos.filter { !hidden.contains($0) }
             .sorted { (latestDate($0) ?? .distantPast) > (latestDate($1) ?? .distantPast) }
-        self.similar = similar.filter { !dismissedClusters.contains($0.id) }
+        self.similar = similar.filter { !hidden.contains($0) }
             .sorted { (latestDate($0) ?? .distantPast) > (latestDate($1) ?? .distantPast) }
         recomputeKeepers()
+        spareOneOfEach()
     }
 
     /// Which duplicate group a photo belongs to, so a series doesn't keep two copies of one shot.
@@ -505,7 +557,7 @@ final class AppModel {
         pickOverrides[cluster.id] = ids
         marked.subtract(ids)
         recomputeKeepers()
-        saveState()
+        saveState(kept: ids)
     }
 
     func resetKeeper(in cluster: PhotoCluster) {
@@ -666,19 +718,21 @@ final class AppModel {
         saveState()
     }
 
-    func setMarked(_ ids: some Sequence<String>, _ value: Bool) {
+    func setMarked(_ ids: some Sequence<String>, _ value: Bool, kept: [String] = []) {
         if value { marked.formUnion(ids) } else { marked.subtract(ids) }
-        saveState()
+        saveState(kept: kept)
     }
 
     /// Marks every photo except the suggested keeper in each group (favourites stay unless protection is off).
     func markExtras(in clusters: [PhotoCluster]) {
         // Goes by what isn't marked yet, so a group whose best was already marked never ends up marked whole.
+        var kept: [String] = []
         let ids = clusters.flatMap { c in
             let keep = Set(suggestion(in: c))
+            kept += keep
             return c.memberIDs.filter { !keep.contains($0) }
         }.filter { !(settings.protectFavorites && (items[$0]?.isFavorite ?? false)) }
-        setMarked(ids, true)
+        setMarked(ids, true, kept: kept)
     }
 
     /// Marks a list, skipping favourites when protected.
@@ -704,22 +758,24 @@ final class AppModel {
 
     func resetDismissed() {
         dismissedJunk.removeAll(); dismissedClusters.removeAll()
+        book.shownAgain = nextDate()
         saveState(); rebuildJunk()
         Task { await regroup() }
     }
 
     // MARK: - Deleting
 
-    func deleteMarked() async {
-        let ids = Array(marked)
+    /// Deletes the photos you were just asked about, and nothing that was marked since.
+    func deleteMarked(_ ids: [String]) async {
+        let ids = ids.filter(marked.contains)
         let targets = ids.compactMap { assets[$0] }
         guard !targets.isEmpty else { return }
         isWorking = true
         defer { isWorking = false }
         do {
             try await PhotoLibrary.shared.delete(targets)
-            let bytes = markedBytes, what = describe(ids)
-            removeLocally(Set(ids))
+            let bytes = bytes(of: ids), what = describe(ids)
+            removeLocally(Set(ids), deleted: true)
             showToast("Deleted \(what) (\(Format.bytes(bytes))). They're in Recently Deleted in Photos for 30 days.")
         } catch {
             let ns = error as NSError
@@ -753,6 +809,7 @@ final class AppModel {
             item.isFavorite.toggle()
             items[id] = item
             if item.isFavorite && settings.protectFavorites { marked.remove(id) }
+            saveState()
             rebuildJunk()
             applyClusters(duplicates: duplicates, similar: similar, videos: videoDuplicates)
         } catch {
@@ -760,12 +817,15 @@ final class AppModel {
         }
     }
 
-    private func removeLocally(_ ids: Set<String>) {
+    /// Leaves out photos that are gone: deleted here just now, or elsewhere.
+    private func removeLocally(_ ids: Set<String>, deleted: Bool) {
+        // If you recover one from Recently Deleted later, it shouldn't come back marked.
+        if deleted { let now = nextDate(); for id in ids { book.marks[id] = Dated(false, now) } }
         for id in ids { items[id] = nil; assets[id] = nil; records[id] = nil; scores[id] = nil; shots[id] = nil }
         marked.subtract(ids)
         dismissedJunk.subtract(ids)
         let store = self.store
-        Task.detached(priority: .utility) { store.delete(ids: Array(ids)) }
+        if deleted { Task.detached(priority: .utility) { store.delete(ids: Array(ids)) } }
         func prune(_ clusters: [PhotoCluster]) -> [PhotoCluster] {
             clusters.compactMap { c in
                 let left = c.memberIDs.filter { !ids.contains($0) }
@@ -864,13 +924,172 @@ final class AppModel {
 
     // MARK: - Persistence & messages
 
-    private func saveState() {
-        guard !PhotoLibrary.isReadOnly else { return }   // layout tests never change your choices
+    /// One at a time, so an older state never replaces a newer one.
+    private static let saving = DispatchQueue(label: "Sift.state", qos: .utility)
+
+    /// `kept` are photos you just chose to keep. That counts as a choice even though they weren't marked.
+    private func saveState(kept: [String] = []) {
+        guard DeviceSync.isAllowed else { return }   // layout tests never change your choices
+        let isNew = noteChoices(kept)
         let state = SavedState(marked: marked, dismissedJunk: dismissedJunk, dismissedClusters: dismissedClusters, lastScan: lastScan,
-                               pickOverrides: pickOverrides)
-        Task.detached(priority: .utility) {
+                               pickOverrides: pickOverrides, book: book, markedBy: markedBy, cloudNames: cloudNames, others: others)
+        Self.saving.async {
             if let data = try? JSONEncoder().encode(state) { try? data.write(to: SavedState.url, options: .atomic) }
         }
+        guard isNew, sync.isOn else { return }
+        syncSoon?.cancel()
+        syncSoon = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { await self?.syncNow() }
+        }
+    }
+
+    // MARK: - Sharing choices with your other devices
+
+    private func nextDate() -> Date {
+        latestSeen = max(Date(), latestSeen.addingTimeInterval(0.001))
+        return latestSeen
+    }
+
+    /// Writes down what you changed since last time, and when. Returns whether there was anything.
+    private func noteChoices(_ kept: [String]) -> Bool {
+        let now = nextDate()
+        // Photos that merely aren't here anymore say nothing about what you want.
+        var changed = marked.symmetricDifference(noted.marked).filter { items[$0] != nil || !loaded }
+        let new = changed.filter(marked.contains)
+        changed.formUnion(kept.lazy.filter { self.items[$0] != nil })
+        if !new.isEmpty {
+            // You marked the last of a group here and saw the rest was marked, so all of it is your choice.
+            for c in duplicates + videoDuplicates + similar where c.memberIDs.allSatisfy(marked.contains) && c.memberIDs.contains(where: new.contains) {
+                changed.formUnion(c.memberIDs)
+            }
+        }
+        for id in changed { book.marks[id] = Dated(marked.contains(id), now); markedBy[id] = nil }
+        for id in dismissedJunk.subtracting(noted.junk) { book.notJunk[id] = now }
+        for id in dismissedClusters.subtracting(noted.clusters) { if let key = GroupKey(clusterID: id) { book.notDuplicates[key] = now } }
+        if pickOverrides != noted.picks {
+            for id in Set(pickOverrides.keys).union(noted.picks.keys) where pickOverrides[id] != noted.picks[id] {
+                if let key = GroupKey(clusterID: id) { book.keeps[key] = Dated(pickOverrides[id] ?? [], now) }
+            }
+        }
+        noted = Choices(marked: marked, junk: dismissedJunk, clusters: dismissedClusters, picks: pickOverrides)
+        defer { notedBook = book }
+        return book != notedBook
+    }
+
+    func setSync(_ on: Bool) {
+        sync.turn(on: on)
+        adopted = []
+        if on { Task { await syncNow() } }
+    }
+
+    private var canSync: Bool { sync.isOn && DeviceSync.isAllowed && loaded && phase != .loading && phase != .grouping && !isWorking && !isConfirming }
+
+    /// Sends your latest choices to your other devices and picks up theirs. Never deletes anything.
+    func syncNow() async {
+        guard canSync, !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        let nameless = book.photos.subtracting(named)
+        if !nameless.isEmpty {
+            let names = await Task.detached(priority: .utility) { PhotoLibrary.cloudNames(for: Array(nameless)) }.value
+            cloudNames.merge(names) { _, new in new }
+            named.formUnion(nameless)
+        }
+        do {
+            let mine = book, names = cloudNames
+            let shared = await Task.detached(priority: .utility) { mine.renamed(names) }.value
+            for book in try await sync.exchange(shared) { others[book.device] = book }
+            let theirs = Array(others.values)
+            let unknown = theirs.reduce(into: Set<String>()) { $0.formUnion($1.photos) }.filter { cloudPhotos[$0] == nil && !unknownNames.contains($0) }
+            if !unknown.isEmpty {
+                let photos = await Task.detached(priority: .utility) { PhotoLibrary.photos(named: Array(unknown)) }.value
+                cloudPhotos.merge(photos) { _, new in new }
+                unknownNames.formUnion(unknown.filter { photos[$0] == nil })
+            }
+            guard canSync else { return }
+            adopt(theirs.map { $0.renamed(cloudPhotos) })
+            sync.succeeded(others: Set(theirs.map(\.name)).sorted())
+        } catch { sync.failed(error) }
+    }
+
+    /// Takes over the latest choices of all devices.
+    private func adopt(_ books: [ChoiceBook]) {
+        let books = books.sorted { $0.device < $1.device }
+        guard books + [book] != adopted else { return }
+        for book in books {
+            latestSeen = max(latestSeen, book.latest ?? .distantPast)
+        }
+        let merged = MergedChoices(books + [book])
+        let before = Choices(marked: marked, junk: dismissedJunk, clusters: dismissedClusters, picks: pickOverrides)
+        let groups = duplicates + videoDuplicates + similar
+
+        var marked = marked, by: [String: String] = [:]
+        for (id, mark) in merged.marks {
+            guard let item = items[id] else { continue }
+            let elsewhere = mark.device != book.device
+            if !mark.on { marked.remove(id) } else if elsewhere, settings.protectFavorites, item.isFavorite { continue } else {
+                marked.insert(id)
+                if elsewhere { by[id] = mark.device }
+            }
+        }
+        if marked != self.marked { self.marked = marked }
+        if by != markedBy { markedBy = by }
+        dismissedJunk = merged.notJunk
+        dismissedClusters = Set(merged.notDuplicates.map(\.clusterID))
+        pickOverrides = Dictionary(uniqueKeysWithValues: merged.keeps.map { ($0.key.clusterID, $0.value) })
+        noted = Choices(marked: marked, junk: dismissedJunk, clusters: dismissedClusters, picks: pickOverrides)
+
+        if dismissedJunk != before.junk { rebuildJunk() }
+        applyClusters(duplicates: duplicates, similar: similar, videos: videoDuplicates)
+        // Groups that were hidden have to be found again first.
+        if !before.clusters.isSubset(of: dismissedClusters) { Task { await regroup() } }
+        saveState()
+        adopted = books + [book]
+
+        let left = Set((duplicates + videoDuplicates + similar).map(\.id))
+        let changes = marked.symmetricDifference(before.marked).count + dismissedJunk.symmetricDifference(before.junk).count { items[$0] != nil }
+            + groups.count { !left.contains($0.id) || pickOverrides[$0.id] != before.picks[$0.id] }
+        if changes > 0, toast == nil {
+            let names = Set(books.map(\.name)), from = names.count == 1 ? "your \(names.first!)" : "your other devices"
+            showToast("Picked up \(count(changes, "choice")) from \(from).")
+        }
+    }
+
+    /// If one device marked one copy and another device the other, both would go. So the best one stays.
+    private func spareOneOfEach() {
+        guard !markedBy.isEmpty else { return }
+        var spared: [String] = []
+        for c in duplicates + videoDuplicates + similar
+        where MergedChoices.markedBetweenDevices(c.memberIDs, marked: marked, by: { markedBy[$0] ?? book.device }) {
+            guard let best = keepers(in: c).first else { continue }
+            marked.remove(best)
+            spared.append(best)
+        }
+        guard !spared.isEmpty else { return }
+        saveState(kept: spared)
+        showToast("Each copy of \(count(spared.count, "group")) was marked on a different device, so Sift unmarked the best one.")
+    }
+
+    /// "3 of these were marked on your Mac." Nil if you marked all of them here.
+    var markedElsewhereNote: String? {
+        let there = marked.filter { markedBy[$0] != nil }
+        guard !there.isEmpty else { return nil }
+        let names = Set(there.compactMap { others[markedBy[$0]!]?.name })
+        let place = names.count == 1 ? "your \(names.first!)" : "your other devices"
+        if there.count == marked.count { return there.count == 1 ? "This was marked on \(place)." : "All of these were marked on \(place)." }
+        return "\(there.count.formatted()) of these \(there.count == 1 ? "was" : "were") marked on \(place)."
+    }
+
+    /// Leaves out photos deleted on another device or in Photos since the library was read.
+    func dropMissing() async {
+        func canDrop() -> Bool { loaded && phase == .idle && !isScanning && !isWorking && !isConfirming }
+        guard canDrop() else { return }
+        let includeHidden = settings.includeHidden
+        let here = await Task.detached(priority: .utility) { Set(PhotoLibrary.shared.fetchPhotos(includeHidden: includeHidden).map(\.localIdentifier)) }.value
+        guard canDrop(), settings.includeHidden == includeHidden, !here.isEmpty else { return }
+        let missing = Set(items.keys).subtracting(here)
+        if !missing.isEmpty { removeLocally(missing, deleted: false) }
     }
 
     func showToast(_ message: String, isError: Bool = false) {
