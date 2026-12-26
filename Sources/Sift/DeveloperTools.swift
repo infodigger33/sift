@@ -230,19 +230,19 @@ enum DeveloperTools {
     }
 }
 
-/// Layout tests only (needs SIFT_HIDE_PHOTOS, which also makes Sift read-only).
+/// Layout tests only (needs SIFT_HIDE_PHOTOS or SIFT_DEMO, which also make Sift read-only).
 /// SIFT_PRESS="page similar|wait 3|down 500 400|wait 8|report|up 500 400|report" sends real mouse presses to Sift's own window,
 /// measured in points from its top left corner, and prints what happened.
 extension DeveloperTools {
     static func press(_ model: AppModel, _ preview: PreviewController) async {
-        guard PhotoLibrary.hidesPhotos, let script = ProcessInfo.processInfo.environment["SIFT_PRESS"] else { return }
+        guard PhotoLibrary.isReadOnly, let script = ProcessInfo.processInfo.environment["SIFT_PRESS"] else { return }
         func main() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.sheetParent == nil && $0.frame.height > 400 } }
-        func send(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {
+        func send(_ type: NSEvent.EventType, _ x: Double, _ y: Double, clicks: Int = 1) {
             guard let main = main() else { return }
             let window = main.attachedSheet ?? main
             let point = NSPoint(x: x - (window.frame.minX - main.frame.minX), y: window.frame.height - y + (main.frame.maxY - window.frame.maxY))
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1) else { return }
             if NSApp.isActive { NSApp.postEvent(event, atStart: false) } else { window.sendEvent(event) }
         }
         /// Draws Sift's own window (and the preview on top) into a picture file.
@@ -264,6 +264,13 @@ extension DeveloperTools {
             case "down" where numbers.count == 2: send(.leftMouseDown, numbers[0], numbers[1])
             case "drag" where numbers.count == 2: send(.leftMouseDragged, numbers[0], numbers[1])
             case "up" where numbers.count == 2: send(.leftMouseUp, numbers[0], numbers[1])
+            case "double" where numbers.count == 2:
+                for n in 1...2 { send(.leftMouseDown, numbers[0], numbers[1], clicks: n); send(.leftMouseUp, numbers[0], numbers[1], clicks: n) }
+            case "compare":   // compare videos 1: opens Compare for the second group there
+                let groups = words.contains("videos") ? model.videoDuplicates : words.contains("similar") ? model.similar : model.duplicates
+                let n = Int(numbers.first ?? 0)
+                if groups.indices.contains(n) { preview.compare = CompareSession(groups[n], model: model) }
+            case "uncompare": preview.compare = nil
             case "size" where numbers.count == 2:
                 main()?.setFrame(NSRect(x: 100, y: 100, width: numbers[0], height: numbers[1]), display: true)
             case "picture": picture(step.dropFirst(8).description)
@@ -275,10 +282,11 @@ extension DeveloperTools {
             case "unpeek": preview.peek = nil
             case "mark": if let session = preview.session { model.toggle(session.ids[session.index]) }   // in memory only
             case "key":   // key l: a key press in the front window
-                if let window = main()?.attachedSheet ?? main(), let last = words.last {
+                let arrows = ["left": "\u{F702}", "right": "\u{F703}"]
+                if let window = main()?.attachedSheet ?? main(), let last = words.last.map({ arrows[$0] ?? $0 }) {
                     for type in [NSEvent.EventType.keyDown, .keyUp] {
                         if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                        context: nil, characters: last, charactersIgnoringModifiers: last, isARepeat: false, keyCode: last == "l" ? 37 : 0) {
+                                                        context: nil, characters: last, charactersIgnoringModifiers: last, isARepeat: false, keyCode: ["l": 37, "\u{F702}": 123, "\u{F703}": 124][last] ?? 0) {
                             if type == .keyDown, window.performKeyEquivalent(with: event) { print("key \(last) handled"); break }
                             window.sendEvent(event)
                         }

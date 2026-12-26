@@ -33,6 +33,7 @@ enum AppTab { case cleanUp, quickSift, marked, settings }
 final class ViewerState {
     var tab = AppTab.cleanUp
     var session: ViewerSession?
+    var compare: CompareSession?
     func open(_ id: String, in list: [String]) {
         let ids = list.isEmpty ? [id] : list
         session = ViewerSession(ids: ids, start: ids.firstIndex(of: id) ?? 0)
@@ -103,6 +104,7 @@ private struct PhoneTabs: View {
         .tint(.siftTint(phase))
         .environment(\.skyPhase, phase)
         .fullScreenCover(item: $viewer.session) { PhotoPager(session: $0) }
+        .fullScreenCover(item: $viewer.compare) { CompareScreen(session: $0).tint(.siftTint(phase)).environment(\.skyPhase, phase) }
         // A long first scan shouldn't stop because the screen went to sleep.
         .onChange(of: model.phase) { _, phase in
             UIApplication.shared.isIdleTimerDisabled = phase == .analyzing

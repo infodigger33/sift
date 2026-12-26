@@ -92,6 +92,7 @@ struct ClustersView: View {
 
 struct ClusterCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(PreviewController.self) private var preview
     let cluster: PhotoCluster
 
     var body: some View {
@@ -108,6 +109,8 @@ struct ClusterCard: View {
                 .lineLimit(1)
                 Spacer(minLength: 8)
                 HStack(spacing: 8) {
+                    Button("Compare") { preview.compare = CompareSession(cluster, model: model) }
+                        .help("See two of them on top of each other, with a line you drag")
                     Button("Keep All") { model.setMarked(ids, false) }
                     Button("Keep Best Only") {
                         model.setMarked(keep, false)

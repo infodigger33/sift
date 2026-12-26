@@ -129,6 +129,13 @@ extension AppModel {
         }
     }
 
+    /// "4032×3024 · HEIC · 2.7 MB"
+    func specs(_ id: String) -> String {
+        guard let item = item(id) else { return "" }
+        let record = record(id), type = Format.fileType(record?.uti ?? "")
+        return SectionInfo.join("\(item.width)×\(item.height)", type.isEmpty ? nil : type, SectionInfo.size(record?.fileSize ?? 0))
+    }
+
     /// "3 photos · over 40 seconds · 12 MB"
     func groupSubtitle(_ cluster: PhotoCluster) -> String {
         var parts = [describe(cluster.memberIDs)]

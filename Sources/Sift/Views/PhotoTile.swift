@@ -9,6 +9,8 @@ final class PreviewController {
     var hoveredID: String?
     var hoveredList: [String] = []
     var session: PreviewSession?
+    /// Two copies on top of each other.
+    var compare: CompareSession?
     /// Shown while the mouse button is held down on a photo.
     var peek: Peek?
 
@@ -192,6 +194,7 @@ struct PhotoTile: View {
                 Task { await model.toggleFavorite(id) }
             }
             if let cluster {
+                Button("Compare") { preview.compare = CompareSession(cluster, with: id, model: model) }
                 Divider()
                 if let action = keepAction(cluster) { Button(action.title, action: action.run) }
                 if cluster.kind == .similar { Button("Keep Only This One") { model.setKeeper(id, in: cluster) } }

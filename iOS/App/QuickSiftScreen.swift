@@ -160,7 +160,7 @@ struct QuickSiftScreen: View {
             if let date = model.item(id)?.created {
                 Text(date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline.weight(.semibold))
             }
-            Text(specs(id)).font(.footnote).foregroundStyle(.white.opacity(0.75))
+            Text(model.specs(id)).font(.footnote).foregroundStyle(.white.opacity(0.75))
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
@@ -175,12 +175,38 @@ struct QuickSiftScreen: View {
             .onTapGesture { viewer.open(big, in: order) }
             .accessibilityLabel("The one to keep. \(detail(big))")
             .accessibilityHint("Opens full screen")
+            .overlay(alignment: .bottomTrailing) {
+                // Leaves room for a video's length in the other corner.
+                if order.count > 1 {
+                    compareButton(cluster)
+                        .padding(.leading, model.item(big)?.isVideo == true ? 78 : 12).padding([.trailing, .bottom], 12)
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: textSize.isAccessibilitySize ? 340 : nil)
             .scaleEffect(leaving == .kept && !reduceMotion ? 1.03 : 1)
             .offset(x: leaving == .skipped && !reduceMotion ? -60 : drag)
             .rotationEffect(.degrees(Double(drag) / 40))
             .opacity(leaving == .skipped ? 0 : 1)
             .gesture(swipe(cluster))
+    }
+
+    private func compareButton(_ cluster: PhotoCluster) -> some View {
+        Button { compare(nil, cluster) } label: {
+            ViewThatFits(in: .horizontal) {
+                Label("Compare", systemImage: "square.split.2x1").labelStyle(.titleAndIcon).fixedSize()
+                Image(systemName: "square.split.2x1")
+            }
+            .font(.footnote.bold()).foregroundStyle(.white)
+        }
+        .buttonStyle(.glass).controlSize(.small)
+        .accessibilityLabel("Compare")
+        .accessibilityHint("Shows two of them on top of each other")
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .opacity(leaving == .no ? 1 : 0)
+    }
+
+    private func compare(_ id: String?, _ cluster: PhotoCluster) {
+        viewer.compare = CompareSession(cluster, ids: order, with: id, kept: keep) { choose($0) }
     }
 
     /// The rest of the group, as big as the room under the big photo allows, but always smaller than the big one.
@@ -269,6 +295,9 @@ struct QuickSiftScreen: View {
         } else if keep.count > 1 && id != order.first {
             Button("Don't Keep This One", systemImage: "star.slash") { withAnimation(.snappy) { _ = keep.remove(id); changed = true } }
         }
+        if order.count > 1 {
+            Button("Compare", systemImage: "square.split.2x1") { compare(id, cluster) }
+        }
         Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { viewer.open(id, in: order) }
         Button(cluster.kind == .duplicate ? "Not Duplicates – Hide Group" : "Not Similar – Hide Group", systemImage: "eye.slash") {
             model.dismissCluster(cluster)
@@ -281,15 +310,8 @@ struct QuickSiftScreen: View {
         return model.facts(id, in: cluster).enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
-    /// "4032×3024 · HEIC · 2.7 MB"
-    private func specs(_ id: String) -> String {
-        guard let item = model.item(id) else { return "" }
-        let record = model.record(id), type = Format.fileType(record?.uti ?? "")
-        return SectionInfo.join("\(item.width)×\(item.height)", type.isEmpty ? nil : type, SectionInfo.size(record?.fileSize ?? 0))
-    }
-
     private func detail(_ id: String) -> String {
-        SectionInfo.join(model.item(id)?.created?.formatted(date: .abbreviated, time: .shortened), specs(id))
+        SectionInfo.join(model.item(id)?.created?.formatted(date: .abbreviated, time: .shortened), model.specs(id))
     }
 
     // MARK: Finished

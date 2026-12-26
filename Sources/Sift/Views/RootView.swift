@@ -62,6 +62,11 @@ struct MainView: View {
                 .frame(width: min(max(windowSize.width - 64, 900), 1700), height: min(max(windowSize.height - 64, 520), 1200))
                 .environment(model)
         }
+        .sheet(item: $preview.compare) { session in
+            CompareSheet(session: session)
+                .frame(width: min(max(windowSize.width - 64, 900), 1500), height: min(max(windowSize.height - 40, 560), 1200))
+                .environment(model)
+        }
         .task { await openForTesting() }
         .task { await DeveloperTools.press(model, preview) }
     }

@@ -94,6 +94,7 @@ struct ClusterScreen: View {
 
 struct PhoneClusterCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(ViewerState.self) private var viewer
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 23.5
     /// Wider with very large text, so the ovals under a photo don't pile up one per line.
@@ -113,6 +114,12 @@ struct PhoneClusterCard: View {
                 }
                 .lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 8)
+                Button { viewer.compare = CompareSession(cluster, model: model) } label: {
+                    Image(systemName: "square.split.2x1").frame(width: 30, height: 30)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Compare")
                 Menu {
                     if model.isKeeperOverridden(cluster) {
                         Button("Go Back to Sift's Suggestion", systemImage: "arrow.uturn.backward") { model.resetKeeper(in: cluster) }

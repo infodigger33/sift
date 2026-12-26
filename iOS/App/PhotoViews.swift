@@ -96,6 +96,7 @@ struct PhoneTile: View {
                     Task { await model.toggleFavorite(id) }
                 }
                 if let cluster {
+                    Button("Compare", systemImage: "square.split.2x1") { viewer.compare = CompareSession(cluster, with: id, model: model) }
                     if cluster.kind == .similar {
                         if !isKeeper {
                             Button("Keep This One Too", systemImage: "star") { model.toggleKeeper(id, in: cluster) }
