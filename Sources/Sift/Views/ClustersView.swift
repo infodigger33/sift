@@ -34,51 +34,46 @@ struct ClustersView: View {
         let extras = model.extras(in: clusters)
         let unmarkedExtras = extras.filter { !model.isMarked($0) }
         let anyMarked = clusters.contains { $0.memberIDs.contains(where: model.isMarked) }
-        Page {
+        Page(empty: clusters.isEmpty ? EmptyState(message: videos ? "No duplicate videos found" : kind == .duplicate ? "No duplicates found" : "No similar shots found") : nil) {
             PageHeader(title: title,
-                       symbol: videos ? "video.fill" : kind == .duplicate ? "square.on.square" : "square.stack.3d.down.right",
-                       color: videos ? .orange : kind == .duplicate ? .blue : .indigo,
                        subtitle: videos
                        ? "The same video saved more than once, matched by its length and picture. Re-saved copies (like Google Photos downloads) are usually MP4 instead of the iPhone's MOV, and often smaller. Press Space on a video to play it."
                        : kind == .duplicate
                        ? "The same picture saved more than once, including re-compressed, resized, rotated or converted copies like those from a Google Photos import. Sift compares them up close, so look-alike screenshots stay out. The copy to keep is outlined in green."
                        : "Series of nearly the same shot, taken within a couple of minutes. Sift compares faces, open eyes, sharpness and light, and suggests the best one, or several when a longer series has different good moments. These are different photos, so look before deleting.")
-            ActionBar {
-                HStack(spacing: 14) {
-                    StatLabel(count: clusters.count, unit: kind == .similar ? "series" : clusters.count == 1 ? "group" : "groups")
-                    StatLabel(count: extras.count, unit: kind == .similar ? "besides the best" : extras.count == 1 ? "extra copy" : "extra copies", bytes: model.bytes(of: extras))
-                }
-            } trailing: {
-                if kind == .duplicate {
-                    @Bindable var model = model
-                    Picker("Keep", selection: $model.settings.keepRule) {
-                        Text("Keep the original").tag(KeepRule.original)
-                        Text("Keep the largest").tag(KeepRule.largest)
-                        Text("Keep the earliest date").tag(KeepRule.oldest)
+            if !clusters.isEmpty {
+                ActionBar {
+                    HStack(spacing: 14) {
+                        StatLabel(count: clusters.count, unit: kind == .similar ? "series" : clusters.count == 1 ? "group" : "groups")
+                        StatLabel(count: extras.count, unit: kind == .similar ? "besides the best" : extras.count == 1 ? "extra copy" : "extra copies", bytes: model.bytes(of: extras))
+                    }
+                } trailing: {
+                    if kind == .duplicate {
+                        @Bindable var model = model
+                        Picker("Keep", selection: $model.settings.keepRule) {
+                            Text("Keep the original").tag(KeepRule.original)
+                            Text("Keep the largest").tag(KeepRule.largest)
+                            Text("Keep the earliest date").tag(KeepRule.oldest)
+                        }
+                        .labelsHidden().fixedSize()
+                        .help(model.settings.keepRule.explanation)
+                    }
+                    Picker("Sort", selection: $sort) {
+                        ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .labelsHidden().fixedSize()
-                    .help(model.settings.keepRule.explanation)
+                    Button("Unmark All") { model.setMarked(clusters.flatMap(\.memberIDs), false) }
+                        .disabled(!anyMarked)
+                    Button {
+                        model.markExtras(in: clusters)
+                    } label: {
+                        Label("Mark All Except Best (\(unmarkedExtras.count.formatted()))", systemImage: "checkmark.circle")
+                    }
+                    .buttonStyle(.borderedProminent).skyFill()
+                    .disabled(unmarkedExtras.isEmpty)
+                    .help("Marks every photo except the ones outlined in green. Favorites are skipped while Protect Favorites is on.")
                 }
-                Picker("Sort", selection: $sort) {
-                    ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .labelsHidden().fixedSize()
-                Button("Unmark All") { model.setMarked(clusters.flatMap(\.memberIDs), false) }
-                    .disabled(!anyMarked)
-                Button {
-                    model.markExtras(in: clusters)
-                } label: {
-                    Label("Mark All Except Best (\(unmarkedExtras.count.formatted()))", systemImage: "checkmark.circle")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(unmarkedExtras.isEmpty)
-                .help("Marks every photo except the ones outlined in green. Favorites are skipped while Protect Favorites is on.")
-            }
-            if clusters.isEmpty {
-                EmptyState(phase: model.phase, analyzed: model.analyzedCount,
-                           message: videos ? "No duplicate videos found." : kind == .duplicate ? "No duplicates found." : "No similar shots found.")
-            } else {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                     ForEach(clusters.prefix(visible)) { cluster in
                         ClusterCard(cluster: cluster)
                     }
@@ -107,8 +102,8 @@ struct ClusterCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.groupTitle(ids)).font(.headline)
-                    Text(model.groupSubtitle(cluster)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(model.groupTitle(ids)).font(.title2.weight(.semibold))
+                    Text(model.groupSubtitle(cluster)).font(.callout).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
@@ -136,13 +131,12 @@ struct ClusterCard: View {
                     .fixedSize()
                     .help("More")
                 }
+                .controlSize(.large)
                 .fixedSize()
             }
             tags(ids, allMarked: allMarked)
-            Label {
-                Text(model.keepSummary(cluster)).fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: model.isKeeperOverridden(cluster) ? "hand.point.up.left.fill" : "checkmark.seal.fill").foregroundStyle(.green)
+            IconRow(symbol: model.isKeeperOverridden(cluster) ? "hand.point.up.left.fill" : "checkmark.seal.fill", color: .green, alignment: .leading) {
+                Text(model.keepSummary(cluster))
             }
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -179,26 +173,33 @@ struct ClusterCard: View {
     }
 }
 
+/// What a page says when there is nothing on it.
 struct EmptyState: View {
-    let phase: ScanPhase
-    let analyzed: Int
+    @Environment(AppModel.self) private var model
     let message: String
+    var symbol = "checkmark.circle"
+    var detail: String? = nil
+    var needsScan = true
 
     var body: some View {
-        VStack(spacing: 10) {
-            if analyzed == 0 {
-                Image(systemName: "sparkle.magnifyingglass").font(.system(size: 40)).foregroundStyle(.secondary)
-                Text("Scan your library first").font(.title3.bold())
-                Text("Click Scan in the toolbar. Results show up here as photos are analyzed.").foregroundStyle(.secondary)
-            } else if phase != .idle {
+        VStack(spacing: 8) {
+            if needsScan && model.analyzedCount == 0 {
+                show("sparkle.magnifyingglass", "Scan your library first", "Results show up here once photos have been looked at.")
+            } else if needsScan && model.isBusy {
                 ProgressView()
                 Text("Still working…").foregroundStyle(.secondary)
             } else {
-                Image(systemName: "checkmark.circle").font(.system(size: 40)).foregroundStyle(.green)
-                Text(message).font(.title3.bold())
+                show(symbol, message, detail)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 60)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private func show(_ symbol: String, _ title: String, _ detail: String?) -> some View {
+        Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(.tint).padding(.bottom, 4)
+        Text(title).font(.title2.bold())
+        if let detail { Text(detail).foregroundStyle(.secondary) }
     }
 }

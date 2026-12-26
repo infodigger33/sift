@@ -1,4 +1,5 @@
 import SwiftUI
+import SiftCore
 
 @main
 struct SiftApp: App {
@@ -9,8 +10,11 @@ struct SiftApp: App {
             RootView()
                 .environment(model)
                 .frame(minWidth: 1000, minHeight: 660)
+                // Demo pictures show the buttons in color even when the window is behind others.
+                .transformEnvironment(\.controlActiveState) { if DemoLibrary.isOn { $0 = .key } }
                 .task {
                     await model.start()
+                    if DemoLibrary.isOn { model.scan() }
                     // `Sift --export-results <file>`: write results for the iPhone, then quit.
                     let args = CommandLine.arguments
                     // SIFT_MEASURE="request.json|answer.json": read-only measurements for tuning, then quit.
@@ -55,6 +59,7 @@ struct SiftApp: App {
         Settings {
             SettingsView()
                 .environment(model)
+                .tint(.siftFill(SkyPhase.shown(at: .now)))
         }
     }
 

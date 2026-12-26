@@ -13,6 +13,7 @@ struct Peek: Equatable {
 struct HoldToPeek: ViewModifier {
     @Environment(PreviewController.self) private var preview
     let id: String
+    let label: String
     let onClick: () -> Void
     @GestureState private var pressing = false
     @State private var didPeek = false
@@ -51,6 +52,10 @@ struct HoldToPeek: ViewModifier {
             }
         }
         .onDisappear { timer?.cancel(); close() }
+        // One element exactly as big as the tile, so it never covers the buttons on it or the photo next to it.
+        .contentShape(.accessibility, Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onClick() }
     }

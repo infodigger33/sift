@@ -183,16 +183,17 @@ struct QuickSiftScreen: View {
             .gesture(swipe(cluster))
     }
 
-    /// The rest of the group, as big as the room under the big photo allows.
+    /// The rest of the group, as big as the room under the big photo allows, but always smaller than the big one.
     private func others(_ cluster: PhotoCluster) -> some View {
         let rest = Array(order.dropFirst())
-        let notes = rest.map { drawback($0, cluster) }
-        let labeled = notes.contains { $0 != nil }
+        let notes = rest.map { notes($0, cluster) }
+        let main = order.first.flatMap(model.item).map(QuickPhoto.ratio) ?? 1
         return GeometryReader { geo in
-            let plan = ThumbPlan(count: rest.count, area: geo.size, label: labeled ? 20 : 0,
-                                 aspect: rest.first.flatMap(model.item).map { CGFloat(max($0.width, 1)) / CGFloat(max($0.height, 1)) } ?? 1)
+            let plan = ThumbPlan(count: rest.count, area: geo.size, notes: notes.map(\.count).max() ?? 0,
+                                 aspect: rest.first.flatMap(model.item).map(QuickPhoto.ratio) ?? 1,
+                                 main: CGSize(width: geo.size.width, height: min(geo.size.width / main, textSize.isAccessibilitySize ? 340 : .infinity)))
             let tiles = ForEach(Array(rest.enumerated()), id: \.element) { i, id in
-                other(id, i, size: plan.size, note: labeled ? notes[i] ?? " " : nil, in: cluster)
+                other(id, i, plan: plan, notes: notes[i], in: cluster)
             }
             if plan.scrolls {
                 ScrollView(.horizontal, showsIndicators: false) { HStack(alignment: .top, spacing: ThumbPlan.gap) { tiles } }
@@ -202,25 +203,23 @@ struct QuickSiftScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .frame(minHeight: 104, maxHeight: textSize.isAccessibilitySize ? 200 : .infinity)
+        .frame(minHeight: 124, maxHeight: textSize.isAccessibilitySize ? 200 : .infinity)
         .frame(height: textSize.isAccessibilitySize ? 200 : nil)
     }
 
-    private func other(_ id: String, _ i: Int, size: CGSize, note: String?, in cluster: PhotoCluster) -> some View {
+    private func other(_ id: String, _ i: Int, plan: ThumbPlan, notes: [CopyFact], in cluster: PhotoCluster) -> some View {
         let stays = keep.contains(id)
-        return VStack(spacing: 4) {
-            QuickThumb(id: id, keep: stays, size: size)
+        return VStack(spacing: ThumbPlan.noteGap) {
+            QuickThumb(id: id, keep: stays, size: plan.size)
                 .contextMenu { menu(id, cluster) } preview: { PreviewImage(id: id).environment(model) }
                 .onTapGesture { choose(id) }
                 .accessibilityElement()
                 .accessibilityLabel("Photo \(i + 2) of \(order.count)\(stays ? ", also kept" : ""). \(detail(id))")
                 .accessibilityHint("Keeps this one instead")
                 .accessibilityAddTraits(.isButton)
-            if let note {
-                Text(note)
-                    .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.7)
-                    .dynamicTypeSize(...DynamicTypeSize.large)
-                    .frame(width: size.width, height: 16)
+            if plan.noteRows > 0 {
+                OtherTags(facts: notes, shared: Set(order.first.map { model.facts($0, in: cluster).map(\.text) } ?? []))
+                    .frame(width: plan.noteWidth, height: ThumbPlan.height(ofNotes: plan.noteRows), alignment: .top)
             }
         }
         // The ones you don't keep drop away.
@@ -254,7 +253,7 @@ struct QuickSiftScreen: View {
 
     private func note(_ cluster: PhotoCluster) -> some View {
         let marks = model.toMark(in: cluster, keeping: keep).filter(order.contains).count
-        return Text(marks == 0 ? "Nothing gets marked." : "Marks the other \(marks == 1 ? "one" : marks.formatted()). Nothing is deleted until you confirm.")
+        return Text(marks == 0 ? "Nothing gets marked." : "Marks \(marks.formatted()) \(marks == 1 ? "other" : "others"). Nothing is deleted until you confirm.")
             .font(.caption).foregroundStyle(.white.opacity(0.75))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
@@ -276,10 +275,10 @@ struct QuickSiftScreen: View {
         }
     }
 
-    /// What counts against a photo, most telling first: "Smaller" says more than "JPEG".
-    private func drawback(_ id: String, _ cluster: PhotoCluster) -> String? {
-        let against = model.facts(id, in: cluster).filter { !$0.good }
-        return (against.first { $0.text == "Smaller" } ?? against.first { $0.symbol != nil } ?? against.first)?.text
+    /// How a photo compares, most telling first, in case there's only room for one: "Smaller" says more than "JPEG".
+    private func notes(_ id: String, _ cluster: PhotoCluster) -> [CopyFact] {
+        func rank(_ f: CopyFact) -> Int { f.good ? 3 : f.text == "Smaller" ? 0 : f.symbol != nil ? 1 : 2 }
+        return model.facts(id, in: cluster).enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
     /// "4032×3024 · HEIC · 2.7 MB"
@@ -430,13 +429,15 @@ private struct QuickPhoto: View {
     let label: String
     @State private var image: UIImage?
 
+    /// Width divided by height, within reason.
+    static func ratio(_ item: PhotoItem) -> CGFloat { min(max(CGFloat(max(item.width, 1)) / CGFloat(max(item.height, 1)), 0.45), 2.4) }
+
     var body: some View {
         let item = model.item(id)
-        let ratio = CGFloat(max(item?.width ?? 4, 1)) / CGFloat(max(item?.height ?? 3, 1))
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Color.white.opacity(0.08)
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
-            .aspectRatio(min(max(ratio, 0.45), 2.4), contentMode: .fit)
+            .aspectRatio(item.map(Self.ratio) ?? 4 / 3, contentMode: .fit)
             .clipShape(shape)
             .overlay { shape.strokeBorder(.green, lineWidth: 4) }
             .overlay(alignment: .topLeading) {
@@ -457,22 +458,59 @@ private struct QuickPhoto: View {
     }
 }
 
+/// The ovals under one of the other photos. Leaves out the least telling ones when they don't all fit.
+private struct OtherTags: View {
+    let facts: [CopyFact]
+    /// Just as true of the big photo, so it isn't a reason to prefer this one.
+    let shared: Set<String>
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            ForEach((0..<facts.count).reversed(), id: \.self) { last in
+                PackedRows(centered: true) {
+                    ForEach(facts.prefix(last + 1), id: \.text) { fact in
+                        Text(fact.text)
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .padding(.horizontal, 7)
+                            .frame(height: ThumbPlan.noteHeight)
+                            .background(fact.good && !shared.contains(fact.text) ? Color(rgb: 0x187C35) : .white.opacity(0.16), in: Capsule())
+                            .accessibilityHint(fact.help)
+                    }
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+}
+
 /// How big the other photos can be in the space they have: one or two rows, or a row to scroll when there are many.
 private struct ThumbPlan {
-    static let gap: CGFloat = 10
+    static let gap: CGFloat = 10, noteHeight: CGFloat = 20, noteGap: CGFloat = 7
     let size: CGSize
     let scrolls: Bool
+    /// Lines of ovals under each photo, and how wide they may be.
+    let noteRows: Int
+    let noteWidth: CGFloat
 
-    init(count: Int, area: CGSize, label: CGFloat, aspect: CGFloat) {
-        let gap = Self.gap, smallest: CGFloat = 76
-        let shape = min(max(aspect, 0.7), 1.6)
-        func room(_ rows: CGFloat) -> CGFloat { (area.height - gap * (rows - 1)) / rows - label }
+    static func height(ofNotes rows: Int) -> CGFloat { CGFloat(rows) * noteHeight + CGFloat(max(0, rows - 1)) * 4 }
+
+    /// `main`: the size of the big photo, which the others stay well under.
+    init(count: Int, area: CGSize, notes: Int, aspect: CGFloat, main: CGSize) {
+        let gap = Self.gap, smallest: CGFloat = 76, most = CGSize(width: main.width * 0.8, height: main.height * 0.8)
+        // Two lines of ovals when there are only one or two photos and enough height, otherwise one.
+        let lines = notes == 0 ? 0 : notes > 2 && count <= 2 && area.height >= 170 ? 2 : 1
+        let label = lines == 0 ? 0 : Self.height(ofNotes: lines) + Self.noteGap
+        noteRows = lines
+        func room(_ rows: CGFloat) -> CGFloat { min(most.height, (area.height - gap * (rows - 1)) / rows - label) }
         if count <= 1 {
-            // On its own it shows whole.
-            let height = max(smallest, min(room(1), area.width / shape))
+            // On its own it shows whole, unless that would make it a sliver.
+            let shape = max(aspect, 0.62), height = max(smallest, min(room(1), most.width / shape))
             size = CGSize(width: (height * shape).rounded(.down), height: height.rounded(.down)); scrolls = false
+            noteWidth = area.width
             return
         }
+        let shape = min(max(aspect, 0.7), 1.6)
         let rows: CGFloat = count >= 4 && room(2) >= smallest ? 2 : 1
         let columns = CGFloat(count <= 3 ? count : Int((CGFloat(count) / rows).rounded(.up)))
         let width = ((area.width - gap * (columns - 1)) / columns).rounded(.down)
@@ -480,12 +518,14 @@ private struct ThumbPlan {
         guard width >= smallest else {
             let side = min(max(smallest, room(1)), 150).rounded(.down)
             size = CGSize(width: side, height: side); scrolls = true
+            noteWidth = side
             return
         }
         // Close to the photos' own shape, so not much is cut off.
         // Small ones may be a bit taller, to use the room below them.
         let fitted = min(height, width * max(1 / min(shape, 1), count >= 4 ? 1.35 : 1))
         size = CGSize(width: min(width, max(smallest, fitted * max(shape, 1) * 1.25)).rounded(.down), height: fitted.rounded(.down)); scrolls = false
+        noteWidth = size.width
     }
 }
 
@@ -513,11 +553,20 @@ private struct MediaBadge: View {
 
     var body: some View {
         if let item, item.isVideo || item.isLivePhoto {
-            Label(item.isVideo ? Format.clock(item.duration) : "Live", systemImage: item.isVideo ? "play.fill" : "livephoto")
-                .labelStyle(.titleAndIcon)
-                .font(.caption2.bold()).foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(.black.opacity(0.6), in: Capsule())
+            let text = item.isVideo ? Format.clock(item.duration) : "Live", symbol = item.isVideo ? "play.fill" : "livephoto"
+            // Always on one line. On a very narrow photo the length stays and the symbol goes.
+            ViewThatFits(in: .horizontal) {
+                oval { Label(text, systemImage: symbol).labelStyle(.titleAndIcon) }
+                oval { if item.isVideo { Text(text) } else { Image(systemName: symbol) } }
+            }
         }
+    }
+
+    private func oval(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(.black.opacity(0.6), in: Capsule())
     }
 }

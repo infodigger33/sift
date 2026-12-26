@@ -3,6 +3,7 @@ import SiftCore
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @State private var phase = SkyPhase.shown(at: .now)
 
     var body: some View {
         Group {
@@ -10,9 +11,19 @@ struct RootView: View {
                 MainView()
             } else {
                 WelcomeView()
+                    .overlay(alignment: .bottom) { ToastView() }
             }
         }
-        .overlay(alignment: .bottom) { ToastView() }
+        .tint(.siftTint(phase))
+        .environment(\.skyPhase, phase)
+        // Keeps the time of day, so every page changes color together.
+        .task {
+            while !Task.isCancelled {
+                let now = SkyPhase.shown(at: .now)
+                if now != phase { withAnimation(.easeInOut(duration: 0.8)) { phase = now } }
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
     }
 }
 
@@ -35,6 +46,8 @@ struct MainView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !model.marked.isEmpty && model.selection != .marked { MarkedBar(confirmDelete: $confirmDelete) }
                 }
+                // In the middle of the page, not of the page and sidebar together.
+                .overlay(alignment: .bottom) { ToastView() }
         }
         .toolbar { MainToolbar() }
         // Each page shows its own large title (iOS style), so the small window title would just repeat it.
@@ -88,25 +101,28 @@ struct MainToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         @Bindable var model = model
-        ToolbarItem(placement: .principal) {
-            ScanStatusView()
+        // The landscape says it better on the Overview page, which has no photo grid either.
+        if (model.selection ?? .overview) != .overview {
+            ToolbarItem(placement: .principal) { ScanStatusView() }
         }
         // Photo size slider in its own glass capsule, with room on both sides.
-        ToolbarItem(placement: .primaryAction) {
-            HStack(spacing: 8) {
-                Image(systemName: "square.grid.3x3.fill").font(.system(size: 11))
-                Slider(value: $model.settings.thumbnailSize, in: 100...320).frame(width: 110)
-                Image(systemName: "square.grid.2x2.fill").font(.system(size: 13))
+        if (model.selection ?? .overview) != .overview {
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.grid.3x3.fill").font(.system(size: 11))
+                    Slider(value: $model.settings.thumbnailSize, in: 100...320).frame(width: 110)
+                    Image(systemName: "square.grid.2x2.fill").font(.system(size: 13))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .glassEffect(.regular, in: .capsule)
+                .help("Photo size")
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .glassEffect(.regular, in: .capsule)
-            .help("Photo size")
+            // Its own glass shape, so the Scan button below gets a separate one.
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
         }
-        // Its own glass shape, so the Scan button below gets a separate one.
-        .sharedBackgroundVisibility(.hidden)
-        ToolbarSpacer(.fixed, placement: .primaryAction)
         // Scan / Stop as a separate round glass button.
         ToolbarItem(placement: .primaryAction) {
             if model.phase == .analyzing {
@@ -184,7 +200,7 @@ struct MarkedBar: View {
             .tint(.red)
             .disabled(model.isWorking)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Layout.pagePadding)
         .padding(.vertical, 10)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
@@ -227,9 +243,8 @@ struct ToastView: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20))
             .frame(maxWidth: 560)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .shadow(radius: 12, y: 4)
             .padding(.horizontal, 20)
             // Sits above the bar of marked photos when that is showing.
             .padding(.bottom, model.marked.isEmpty ? 24 : 70)
@@ -252,9 +267,9 @@ struct WelcomeView: View {
                 .font(.title3).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 .frame(maxWidth: 520)
             VStack(alignment: .leading, spacing: 10) {
-                Label("Everything is analyzed on this Mac. Nothing is uploaded.", systemImage: "lock.shield")
-                Label("Nothing is deleted until you review it and confirm.", systemImage: "hand.raised")
-                Label("Deleted photos go to Recently Deleted for 30 days.", systemImage: "arrow.uturn.backward")
+                IconRow(symbol: "lock.shield") { Text("Everything is analyzed on this Mac. Nothing is uploaded.") }
+                IconRow(symbol: "hand.raised") { Text("Nothing is deleted until you review it and confirm.") }
+                IconRow(symbol: "arrow.uturn.backward") { Text("Deleted photos go to Recently Deleted for 30 days.") }
             }
             .foregroundStyle(.secondary)
             if model.authorization == .denied || model.authorization == .restricted {
@@ -270,7 +285,7 @@ struct WelcomeView: View {
                 Button { Task { await model.connect() } } label: {
                     Text("Connect to Photos").padding(.horizontal, 12).padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(.borderedProminent).skyFill().controlSize(.large)
             }
         }
         .padding(40)

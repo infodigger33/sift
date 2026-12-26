@@ -36,17 +36,19 @@ struct AssetThumbnail: View {
     var side: CGFloat?
     /// Rough display size, used to pick the image resolution.
     var pixelHint: CGFloat
+    /// Width divided by height.
+    var aspect: CGFloat = 1
     @State private var image: NSImage?
 
     var body: some View {
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .frame(width: side, height: side)
+            .aspectRatio(aspect, contentMode: .fit)
+            .frame(width: side, height: side.map { $0 / aspect })
             .overlay {
                 ZStack {
                     Rectangle().fill(.quaternary)
                     if let image {
-                        Image(nsImage: image).resizable().scaledToFill()
+                        Image(nsImage: image).resizable().scaledToFill().accessibilityHidden(true)
                     } else {
                         ProgressView().controlSize(.small).opacity(0.4)
                     }
@@ -95,7 +97,8 @@ struct PhotoTile: View {
                                       lineWidth: marked || isKeeper ? 3 : 1)
                 }
                 // Below the buttons, so pressing those never counts as a click on the photo.
-                .modifier(HoldToPeek(id: id) { model.toggle(id) })
+                .modifier(HoldToPeek(id: id, label: spoken(item, marked: marked)) { model.toggle(id) })
+                .accessibilityAction(named: "Large Preview") { preview.open(id, in: list) }
                 .overlay(alignment: .topLeading) {
                     FlowLayout(spacing: 4) {
                         if isKeeper { pill(keeperLabel, systemImage: "star.fill", color: .green) }
@@ -173,12 +176,7 @@ struct PhotoTile: View {
                 .frame(maxWidth: side == nil ? .infinity : nil, alignment: .leading)
             }
             if let cluster {
-                FlowLayout(spacing: 4) {
-                    ForEach(model.facts(id, in: cluster), id: \.text) { fact in
-                        Tag(text: fact.text, symbol: fact.symbol, color: fact.good ? .green : .secondary)
-                            .help(fact.help)
-                    }
-                }
+                CopyTags(facts: model.facts(id, in: cluster))
                 .frame(width: side, alignment: .leading)
             }
         }
@@ -222,6 +220,11 @@ struct PhotoTile: View {
         if !isKeeper { return ("Keep Too", "star", "Keep this photo as well", { model.toggleKeeper(id, in: cluster) }) }
         guard model.keepers(in: cluster).count > 1 else { return nil }
         return ("Don't Keep", "star.slash", "Take this photo off the ones to keep", { model.toggleKeeper(id, in: cluster) })
+    }
+
+    private func spoken(_ item: PhotoItem?, marked: Bool) -> String {
+        [item?.isVideo == true ? "Video" : "Photo", item?.created.map { Format.date.string(from: $0) },
+         isKeeper ? keeperLabel : nil, marked ? "Marked for deletion" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func infoLine(_ item: PhotoItem?) -> String {

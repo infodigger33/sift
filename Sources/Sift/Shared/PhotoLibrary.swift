@@ -100,13 +100,14 @@ final class PhotoLibrary: @unchecked Sendable {
 
     // MARK: Access
 
-    var authorization: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+    var authorization: PHAuthorizationStatus { DemoLibrary.isOn ? .authorized : PHPhotoLibrary.authorizationStatus(for: .readWrite) }
 
     func requestAuthorization() async -> PHAuthorizationStatus {
-        await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        DemoLibrary.isOn ? .authorized : await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
     func fetchPhotos(includeHidden: Bool) -> [PHAsset] {
+        if DemoLibrary.isOn { return DemoLibrary.assets() }
         let options = PHFetchOptions()
         options.includeHiddenAssets = includeHidden
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
@@ -124,6 +125,7 @@ final class PhotoLibrary: @unchecked Sendable {
     /// A ~512 px rendition for analysis. Small renditions are usually stored locally even with
     /// "Optimize Mac Storage"; if not, Photos downloads a small version (not the original) when allowed.
     func analysisImage(for asset: PHAsset, side: CGFloat = 512, allowNetwork: Bool, timeout: TimeInterval = 90) async -> CGImage? {
+        if DemoLibrary.isOn { return await DemoLibrary.image(asset, side: side) }
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
@@ -186,6 +188,11 @@ final class PhotoLibrary: @unchecked Sendable {
         let bucket: CGFloat = pixels <= 200 ? 200 : pixels <= 400 ? 400 : 700
         let key = "\(asset.localIdentifier)|\(Int(bucket))" as NSString
         if let hit = thumbnailCache.object(forKey: key) { return hit }
+        if DemoLibrary.isOn {
+            let image = await DemoLibrary.image(asset, side: bucket * 1.4).map(PlatformImage.from)
+            if let image { thumbnailCache.setObject(image, forKey: key) }
+            return image
+        }
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
@@ -226,6 +233,13 @@ final class PhotoLibrary: @unchecked Sendable {
     /// Large preview: a quick low-res image first, then the sharp one. Stops when the consuming task is cancelled.
     func largeImages(for asset: PHAsset, side: CGFloat) -> AsyncStream<PlatformImage> {
         AsyncStream { continuation in
+            if DemoLibrary.isOn {
+                Task {
+                    if let cg = await DemoLibrary.image(asset, side: side) { continuation.yield(PlatformImage.from(cg)) }
+                    continuation.finish()
+                }
+                return
+            }
             let options = PHImageRequestOptions()
             options.deliveryMode = .opportunistic
             options.isNetworkAccessAllowed = true
@@ -277,6 +291,9 @@ final class PhotoLibrary: @unchecked Sendable {
     /// Also read-only: nothing is saved, and photos can't be deleted, favorited or put in albums.
     static let hidesPhotos = ProcessInfo.processInfo.environment["SIFT_HIDE_PHOTOS"] != nil
 
+    /// While testing the layout, nothing of yours can be changed.
+    static let isReadOnly = hidesPhotos || DemoLibrary.isOn
+
     private static func veil(_ image: PlatformImage) -> PlatformImage {
         guard hidesPhotos, let cg = image.cgImageValue else { return image }
         let w = 4, h = 4
@@ -316,7 +333,8 @@ final class PhotoLibrary: @unchecked Sendable {
     /// Original filename, type and size of the main resource.
     /// A playable item for a video, downloading from iCloud if needed.
     func playerItem(for asset: PHAsset) async -> AVPlayerItem? {
-        await withCheckedContinuation { continuation in
+        if DemoLibrary.isOn { return DemoLibrary.playerItem(asset) }
+        return await withCheckedContinuation { continuation in
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = true
             options.deliveryMode = .automatic
@@ -327,6 +345,7 @@ final class PhotoLibrary: @unchecked Sendable {
     }
 
     static func resourceInfo(for asset: PHAsset) -> (filename: String, uti: String, size: Int64) {
+        if DemoLibrary.isOn { return DemoLibrary.info(asset) }
         let resources = PHAssetResource.assetResources(for: asset)
         let main = resources.first { $0.type == .photo || $0.type == .video }
             ?? resources.first { $0.type == .fullSizePhoto || $0.type == .fullSizeVideo } ?? resources.first
@@ -344,7 +363,7 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// Moves photos to Photos' Recently Deleted. The system shows its own confirmation.
     func delete(_ assets: [PHAsset]) async throws {
-        guard !Self.hidesPhotos else { throw CocoaError(.userCancelled) }
+        guard !Self.isReadOnly else { throw CocoaError(.userCancelled) }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets(assets as NSArray)
         }
@@ -352,7 +371,7 @@ final class PhotoLibrary: @unchecked Sendable {
 
     /// Adds photos to an album (created if needed), for reviewing in Photos instead of deleting here.
     func add(_ assets: [PHAsset], toAlbumNamed name: String) async throws {
-        guard !Self.hidesPhotos else { throw CocoaError(.userCancelled) }
+        guard !Self.isReadOnly else { throw CocoaError(.userCancelled) }
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "title = %@", name)
         let existing = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: options).firstObject
@@ -368,7 +387,7 @@ final class PhotoLibrary: @unchecked Sendable {
     }
 
     func setFavorite(_ asset: PHAsset, _ favorite: Bool) async throws {
-        guard !Self.hidesPhotos else { throw CocoaError(.userCancelled) }
+        guard !Self.isReadOnly else { throw CocoaError(.userCancelled) }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest(for: asset).isFavorite = favorite
         }

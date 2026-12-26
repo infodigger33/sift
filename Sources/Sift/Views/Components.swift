@@ -9,21 +9,22 @@ enum Layout {
     static let gridSpacing: CGFloat = 12
 }
 
-/// iOS Settings-style coloured rounded-square icon.
-struct IconTile: View {
+/// A symbol in a column of its own, so text beside different symbols starts at the same place.
+struct IconRow<Content: View>: View {
     let symbol: String
-    let color: Color
-    var size: CGFloat = 30
+    var color: Color? = nil
+    /// `.leading` puts the symbol flush with the text above it, for a row on its own.
+    var alignment = Alignment.center
+    @ViewBuilder var content: Content
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(color.gradient)
-            .frame(width: size, height: size)
-            .overlay {
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .foregroundStyle(color.map(AnyShapeStyle.init) ?? AnyShapeStyle(.tint))
+                .frame(width: 20, alignment: alignment)
+                .accessibilityHidden(true)
+            content.fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -45,22 +46,19 @@ extension View {
 /// Title block at the top of every screen.
 struct PageHeader: View {
     let title: String
-    let symbol: String
-    let color: Color
     let subtitle: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            IconTile(symbol: symbol, color: color, size: 40)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title.bold())
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.largeTitle.bold())
+            Text(subtitle)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                // Long lines are hard to read on a wide window.
+                .frame(maxWidth: 820, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -88,7 +86,7 @@ struct ActionBar<Leading: View, Trailing: View>: View {
         }
         // Always as wide as the cards below it, whichever layout fits.
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(padding: 12)
+        .card()
     }
 }
 
@@ -131,6 +129,8 @@ struct Tag: View {
 
 /// Screen scaffold: scrolling page with consistent padding.
 struct Page<Content: View>: View {
+    /// Shown in the middle of the page when the page has nothing in it.
+    var empty: EmptyState? = nil
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
@@ -138,6 +138,7 @@ struct Page<Content: View>: View {
                 .padding(Layout.pagePadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .overlay { empty.ignoresSafeArea(edges: .vertical) }
         .spaceToPreview()
     }
 }

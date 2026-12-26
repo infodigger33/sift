@@ -2,100 +2,9 @@ import SwiftUI
 import Photos
 import SiftCore
 
-extension JunkKind {
-    var color: Color {
-        switch self {
-        case .accidental: return .red
-        case .dark: return .gray
-        case .blurry: return .orange
-        case .blank: return .mint
-        case .lowQuality: return .pink
-        }
-    }
-}
-
 /// Space between a page's contents and the edge of the screen. The same on every page, and the same as the
 /// buttons in the top bar use, so everything lines up down both sides.
 let pageMargin: CGFloat = 16
-
-extension Color {
-    /// For links and icons, in the color of the time of day. Lighter in Dark Mode so it stays readable.
-    static func siftTint(_ phase: SkyPhase) -> Color { tints[phase]! }
-    /// For switches and filled buttons, which carry white.
-    static func siftFill(_ phase: SkyPhase) -> Color { fills[phase]! }
-
-    // Made once: a new dynamic color each time would count as a change and redraw everything.
-    private static let tints = byPhase(dark: \.linkOnDark), fills = byPhase(dark: \.fillOnDark)
-    private static func byPhase(dark: KeyPath<SkyAccents, UInt32>) -> [SkyPhase: Color] {
-        Dictionary(uniqueKeysWithValues: SkyPhase.allCases.map { phase in
-            let accents = SkyAccents(phase), light = UIColor(Color(rgb: accents.link)), dark = UIColor(Color(rgb: accents[keyPath: dark]))
-            return (phase, Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light }))
-        })
-    }
-}
-
-extension View {
-    /// Colors a switch or filled button for the time of day.
-    func skyFill() -> some View { modifier(SkyFill()) }
-}
-
-private struct SkyFill: ViewModifier {
-    @Environment(\.skyPhase) private var phase
-    func body(content: Content) -> some View { content.tint(.siftFill(phase)) }
-}
-
-/// Title, icon and count of one section, as shown on the home screen.
-struct SectionInfo {
-    let title: String
-    let symbol: String
-    let color: Color
-    let count: Int
-    let unit: String
-    let detail: String
-    let bytes: Int64
-
-    @MainActor
-    init(_ item: SidebarItem, model: AppModel) {
-        switch item {
-        case .duplicates, .videoDuplicates:
-            let clusters = item == .duplicates ? model.duplicates : model.videoDuplicates
-            let extras = model.extras(in: clusters)
-            self.init(item == .duplicates ? "Duplicates" : "Duplicate Videos",
-                      item == .duplicates ? "square.on.square.fill" : "video.fill",
-                      item == .duplicates ? .blue : .orange,
-                      extras.count, extras.count == 1 ? "extra copy" : "extra copies",
-                      Self.join(Self.plural(clusters.count, "group"), Self.size(model.bytes(of: extras))), model.bytes(of: extras))
-        case .similar:
-            let extras = model.extras(in: model.similar)
-            self.init("Similar Shots", "square.stack.3d.down.right.fill", .indigo, model.similar.count,
-                      "series", Self.plural(extras.count, "extra photo"), model.bytes(of: extras))
-        case .junk(let kind):
-            let ids = model.junk[kind] ?? []
-            self.init(kind.title, kind.symbol, kind.color, ids.count, ids.count == 1 ? "photo" : "photos",
-                      Self.size(model.bytes(of: ids)) ?? "Nothing found", model.bytes(of: ids))
-        case .screenshots:
-            self.init("Screenshots", "camera.viewfinder", .teal, model.screenshots.count,
-                      model.screenshots.count == 1 ? "screenshot" : "screenshots",
-                      Self.size(model.bytes(of: model.screenshots)) ?? "Nothing found", model.bytes(of: model.screenshots))
-        case .utility:
-            self.init("Receipts & Documents", "doc.text.fill", .brown, model.utility.count,
-                      model.utility.count == 1 ? "photo" : "photos",
-                      Self.size(model.bytes(of: model.utility)) ?? "Nothing found", model.bytes(of: model.utility))
-        case .marked, .overview:
-            self.init("Marked for Deletion", "trash.fill", .red, model.marked.count,
-                      model.marked.count == 1 ? "item" : "items", Self.size(model.markedBytes) ?? "", model.markedBytes)
-        }
-    }
-
-    static func plural(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
-    static func size(_ bytes: Int64) -> String? { bytes > 0 ? Format.bytes(bytes) : nil }
-    static func join(_ parts: String?...) -> String { parts.compactMap { $0 }.joined(separator: " · ") }
-
-    private init(_ title: String, _ symbol: String, _ color: Color, _ count: Int, _ unit: String, _ detail: String, _ bytes: Int64) {
-        self.title = title; self.symbol = symbol; self.color = color
-        self.count = count; self.unit = unit; self.detail = detail; self.bytes = bytes
-    }
-}
 
 /// The home screen: a landscape that follows the time of day, one clear total, and the sections below.
 struct HomeScreen: View {
@@ -218,34 +127,6 @@ struct HomeScreen: View {
     }
 }
 
-private extension AppModel {
-    /// Everything Sift suggests clearing. Screenshots, documents and protected favorites are left out.
-    var clearable: Set<String> {
-        var ids = Set(extras(in: duplicates) + extras(in: videoDuplicates) + extras(in: similar))
-        for list in junk.values { ids.formUnion(list) }
-        return settings.protectFavorites ? ids.filter { item($0)?.isFavorite != true } : ids
-    }
-
-    /// The photo shown beside a section's name.
-    func cover(of section: SidebarItem) -> String? {
-        switch section {
-        case .duplicates: return duplicates.first.flatMap { keepers(in: $0).first }
-        case .videoDuplicates: return videoDuplicates.first.flatMap { keepers(in: $0).first }
-        case .similar: return similar.first.flatMap { keepers(in: $0).first }
-        case .junk(let kind): return junk[kind]?.first
-        case .screenshots: return screenshots.first
-        case .utility: return utility.first
-        case .marked, .overview: return nil
-        }
-    }
-
-    /// Up to four different photos for the pile: the ones worth keeping from the newest groups.
-    var pile: [String] {
-        var seen = Set<String>()
-        return (duplicates.prefix(4) + similar.prefix(4)).compactMap { keepers(in: $0).first }.filter { seen.insert($0).inserted }.prefix(4).map { $0 }
-    }
-}
-
 private struct SectionRow: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let info: SectionInfo
@@ -296,7 +177,7 @@ private struct HomeHero: View {
         VStack(spacing: 0) {
             SkyScene(phase: phase)
                 .frame(height: topInset + 212)
-                .overlay(alignment: .bottom) { PhotoPile(ids: model.pile).padding(.bottom, 74) }
+                .overlay(alignment: .bottom) { PhotoPile(ids: model.pile) { PhoneThumb(asset: model.asset($0), points: 170, aspect: 4 / 3) }.padding(.bottom, 74) }
                 .overlay(alignment: .topLeading) {
                     Text("Sift").font(.largeTitle.bold()).dynamicTypeSize(...DynamicTypeSize.large).foregroundStyle(palette.title)
                         // Centered on the button across from it.
@@ -378,43 +259,6 @@ private struct HomeHero: View {
         if p.failed > 0 { parts.append("\(p.failed.formatted()) couldn't be loaded") }
         parts.append("You can leave Sift while it scans")
         return parts.joined(separator: " · ")
-    }
-}
-
-/// Apple's own glass, tinted for the time of day.
-struct MainButton: ViewModifier {
-    @Environment(\.skyPhase) private var phase
-    var topPadding: CGFloat = 14
-    func body(content: Content) -> some View {
-        content.buttonStyle(.glassProminent).tint(SkyAccents(phase).button).controlSize(.large).padding(.top, topPadding)
-    }
-}
-
-/// A loose pile of your photos that lands once, one photo after another.
-private struct PhotoPile: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var landed = false
-    let ids: [String]
-
-    private static let places: [(x: CGFloat, y: CGFloat, turn: Double)] = [(5, 6, 4), (-9, -6, -6), (36, 2, 11), (-36, 9, -14)]
-
-    var body: some View {
-        ZStack {
-            ForEach(Array(ids.enumerated().reversed()), id: \.element) { i, id in
-                let place = Self.places[i]
-                PhoneThumb(asset: model.asset(id), points: 170, aspect: 4 / 3)
-                    .frame(width: 164)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(color: .black.opacity(0.28), radius: 7, y: 4)
-                    .rotationEffect(.degrees(place.turn))
-                    .offset(x: place.x, y: place.y - (landed || reduceMotion ? 0 : 90))
-                    .opacity(landed ? 1 : 0)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.5, bounce: 0.12).delay(0.08 * Double(ids.count - 1 - i)), value: landed)
-            }
-        }
-        .onChange(of: ids.isEmpty, initial: true) { _, empty in if !empty { landed = true } }
-        .accessibilityHidden(true)
     }
 }
 

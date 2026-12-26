@@ -865,7 +865,7 @@ final class AppModel {
     // MARK: - Persistence & messages
 
     private func saveState() {
-        guard !PhotoLibrary.hidesPhotos else { return }   // layout tests never change your choices
+        guard !PhotoLibrary.isReadOnly else { return }   // layout tests never change your choices
         let state = SavedState(marked: marked, dismissedJunk: dismissedJunk, dismissedClusters: dismissedClusters, lastScan: lastScan,
                                pickOverrides: pickOverrides)
         Task.detached(priority: .utility) {

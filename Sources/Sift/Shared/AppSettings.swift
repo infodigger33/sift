@@ -57,6 +57,7 @@ struct AppSettings: Codable, Equatable {
 
     private static let key = "settings-v1"
     static func load() -> AppSettings {
+        if DemoLibrary.isOn { return AppSettings() }
         // Settings saved while the app was called "Still" live under its old app ID.
         let legacy = UserDefaults(suiteName: "app.still.photocleaner")?.data(forKey: key)
         guard let data = UserDefaults.standard.data(forKey: key) ?? legacy,
@@ -64,7 +65,7 @@ struct AppSettings: Codable, Equatable {
         return s
     }
     func save() {
-        guard !PhotoLibrary.hidesPhotos else { return }
+        guard !PhotoLibrary.isReadOnly else { return }
         if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
     }
 }
@@ -95,6 +96,11 @@ struct SavedState: Codable {
 enum SupportFolder {
     static let url: URL = {
         let fm = FileManager.default
+        if DemoLibrary.isOn {
+            let own = fm.temporaryDirectory.appendingPathComponent("Sift Demo", isDirectory: true)
+            try? fm.createDirectory(at: own, withIntermediateDirectories: true)
+            return own
+        }
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let current = support.appendingPathComponent("Sift", isDirectory: true)
         let legacy = support.appendingPathComponent("Still", isDirectory: true)

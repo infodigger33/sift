@@ -96,8 +96,8 @@ struct PhoneClusterCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 23.5
-    /// Wider with very large text, so the notes under a photo don't break into one word per line.
-    private var tileWidth: CGFloat { textSize.isAccessibilitySize ? 220 : 130 }
+    /// Wider with very large text, so the ovals under a photo don't pile up one per line.
+    private var tileWidth: CGFloat { textSize.isAccessibilitySize ? 220 : 150 }
     let cluster: PhotoCluster
 
     var body: some View {
@@ -106,9 +106,10 @@ struct PhoneClusterCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.groupTitle(ids)).font(.headline)
+                    // Together as tall as the round button beside them.
+                    Text(model.groupTitle(ids)).font(.title3.weight(.semibold))
                     Text(model.groupSubtitle(cluster))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 8)
@@ -152,7 +153,7 @@ struct PhoneClusterCard: View {
                                 .frame(width: tileWidth)
                             FittingDate(date: model.item(id)?.created)
                                 .font(.caption2)
-                            CopyNotes(facts: model.facts(id, in: cluster))
+                            CopyTags(facts: model.facts(id, in: cluster))
                         }
                         .frame(width: tileWidth, alignment: .leading)
                     }
@@ -183,28 +184,6 @@ struct PhoneClusterCard: View {
         if model.matchedByNameAndLength(cluster) { out.append(("Matched by name & length", "film.stack", .orange)) }
         if cluster.kind == .duplicate, let shift = model.timeZoneShift(ids) { out.append(("\(shift) apart · time zone", "clock", .purple)) }
         if ids.allSatisfy(model.isMarked) { out.append(("All marked", "exclamationmark.triangle.fill", .orange)) }
-        return out
-    }
-}
-
-/// How a copy compares, as a line of plain text: "JPEG, no location, smaller". Signs of the original are green.
-private struct CopyNotes: View {
-    let facts: [CopyFact]
-    private static let good = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemGreen : UIColor(Color(rgb: 0x1B7A37)) })
-
-    var body: some View {
-        if !facts.isEmpty { Text(line).font(.caption2).fixedSize(horizontal: false, vertical: true) }
-    }
-
-    private var line: AttributedString {
-        var out = AttributedString()
-        for (i, fact) in facts.enumerated() {
-            // The first word keeps its capital. Words that belong together stay on one line.
-            let words = i == 0 ? fact.text : fact.text.prefix(1).lowercased() + fact.text.dropFirst()
-            var part = AttributedString(words.replacingOccurrences(of: " ", with: "\u{A0}") + (i == facts.count - 1 ? "" : ", "))
-            part.foregroundColor = fact.good ? Self.good : .secondary
-            out += part
-        }
         return out
     }
 }

@@ -21,19 +21,6 @@ struct PagedGrid: View {
     }
 }
 
-/// Section colours shared by the sidebar, overview and headers.
-extension JunkKind {
-    var color: Color {
-        switch self {
-        case .accidental: return .red
-        case .dark: return .gray
-        case .blurry: return .orange
-        case .blank: return .mint
-        case .lowQuality: return .pink
-        }
-    }
-}
-
 // MARK: - Accidental photos
 
 struct JunkView: View {
@@ -45,8 +32,8 @@ struct JunkView: View {
         let base = model.junk[kind] ?? []
         let ids = sort.map { model.sorted(base, by: $0) } ?? base
         let unmarked = ids.filter { !model.isMarked($0) }
-        Page {
-            PageHeader(title: kind.title, symbol: kind.symbol, color: kind.color, subtitle: kind.explanation)
+        Page(empty: ids.isEmpty ? EmptyState(message: "Nothing here", detail: "Move Sensitivity toward Catch more to see more.") : nil) {
+            PageHeader(title: kind.title, subtitle: kind.explanation)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
@@ -63,9 +50,9 @@ struct JunkView: View {
                 Text("Start at the top, where the most obvious ones are. Right-click a photo and choose Not Junk to hide it for good.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .card(padding: 12)
+            .card()
 
-            ActionBar {
+            if !ids.isEmpty { ActionBar {
                 StatLabel(count: ids.count, unit: ids.count == 1 ? "photo" : "photos", bytes: model.bytes(of: ids))
             } trailing: {
                 Picker("Sort", selection: $sort) {
@@ -76,13 +63,11 @@ struct JunkView: View {
                 Button("Unmark All") { model.setMarked(ids, false) }
                     .disabled(unmarked.count == ids.count)
                 Button { model.markAll(ids) } label: { Label("Mark All (\(unmarked.count.formatted()))", systemImage: "checkmark.circle") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).skyFill()
                     .disabled(unmarked.isEmpty)
-            }
+            } }
 
-            if ids.isEmpty {
-                EmptyState(phase: model.phase, analyzed: model.analyzedCount, message: "Nothing here at this sensitivity.")
-            } else {
+            if !ids.isEmpty {
                 PagedGrid(ids: ids, badge: { id in
                     model.score(id).map { "\(Int(($0[kind] * 100).rounded()))%" }
                 }, dismissTitle: "Not Junk – Hide", onDismiss: { model.dismissJunk([$0]) })
@@ -123,7 +108,7 @@ struct ScreenshotsView: View {
         let unmarked = ids.filter { !model.isMarked($0) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Layout.sectionSpacing, pinnedViews: [.sectionHeaders]) {
-                PageHeader(title: "Screenshots", symbol: "camera.viewfinder", color: .teal,
+                PageHeader(title: "Screenshots",
                            subtitle: "Includes screenshots Photos tagged, plus ones that lost the tag in a Google Photos import (found by filename and screen shape). Duplicate screenshots also appear under Duplicates.")
                 ActionBar {
                     StatLabel(count: ids.count, unit: ids.count == 1 ? "screenshot" : "screenshots", bytes: model.bytes(of: ids))
@@ -135,12 +120,10 @@ struct ScreenshotsView: View {
                     Button("Unmark All") { model.setMarked(ids, false) }
                         .disabled(unmarked.count == ids.count)
                     Button { model.markAll(ids) } label: { Label("Mark All (\(unmarked.count.formatted()))", systemImage: "checkmark.circle") }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).skyFill()
                         .disabled(unmarked.isEmpty)
                 }
-                if ids.isEmpty {
-                    EmptyState(phase: model.phase, analyzed: model.analyzedCount, message: "No screenshots here.")
-                } else if sort.bySize {
+                if !ids.isEmpty && sort.bySize {
                     PagedGrid(ids: ids).id(sort)
                 }
                 ForEach(months, id: \.title) { month in
@@ -155,14 +138,15 @@ struct ScreenshotsView: View {
                             Button(allMarked ? "Unmark Month" : "Mark Month") { model.setMarked(month.ids, !allMarked) }
                                 .controlSize(.small)
                         }
-                        .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(.bar, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        // The words line up with the photos; only the backdrop runs to the page's edges.
+                        .background { Rectangle().fill(.background).padding(.horizontal, -Layout.pagePadding) }
                     }
                 }
             }
             .padding(Layout.pagePadding)
         }
+        .overlay { if ids.isEmpty { EmptyState(message: "No screenshots here").ignoresSafeArea(edges: .vertical) } }
         .spaceToPreview()
         .navigationTitle("Screenshots")
     }
@@ -187,10 +171,10 @@ struct UtilityView: View {
     var body: some View {
         let ids = model.sorted(model.utility, by: sort)
         let unmarked = ids.filter { !model.isMarked($0) }
-        Page {
-            PageHeader(title: "Receipts & Documents", symbol: "doc.text.viewfinder", color: .brown,
+        Page(empty: ids.isEmpty ? EmptyState(message: "No receipts or documents found") : nil) {
+            PageHeader(title: "Receipts & Documents",
                        subtitle: "Photos Apple's on-device model considers \"utility\" shots: receipts, documents, whiteboards, labels, parking spots. Often useful for a day, then clutter. Some may still matter, so review them.")
-            ActionBar {
+            if !ids.isEmpty { ActionBar {
                 StatLabel(count: ids.count, unit: ids.count == 1 ? "photo" : "photos", bytes: model.bytes(of: ids))
             } trailing: {
                 Picker("Sort", selection: $sort) { ForEach(PhotoSort.allCases) { Text($0.rawValue).tag($0) } }
@@ -198,11 +182,10 @@ struct UtilityView: View {
                 Button("Unmark All") { model.setMarked(ids, false) }
                     .disabled(unmarked.count == ids.count)
                 Button { model.markAll(ids) } label: { Label("Mark All (\(unmarked.count.formatted()))", systemImage: "checkmark.circle") }
+                    .buttonStyle(.borderedProminent).skyFill()
                     .disabled(unmarked.isEmpty)
-            }
-            if ids.isEmpty {
-                EmptyState(phase: model.phase, analyzed: model.analyzedCount, message: "No receipts or documents found.")
-            } else {
+            } }
+            if !ids.isEmpty {
                 PagedGrid(ids: ids).id(sort)
             }
         }
@@ -220,17 +203,10 @@ struct MarkedView: View {
 
     var body: some View {
         let ids = model.sorted(Array(model.marked), by: sort)
-        Page {
-            PageHeader(title: "Marked for Deletion", symbol: "trash.fill", color: .red,
+        Page(empty: ids.isEmpty ? EmptyState(message: "Nothing marked yet", symbol: "tray", detail: "Click photos in any section to mark them.", needsScan: false) : nil) {
+            PageHeader(title: "Marked for Deletion",
                        subtitle: "Everything you've marked, from every section. Click a photo to unmark it. When you're happy, delete them all at once. They go to Recently Deleted in Photos for 30 days.")
-            if ids.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "tray").font(.system(size: 40)).foregroundStyle(.secondary)
-                    Text("Nothing marked yet").font(.title3.bold())
-                    Text("Click photos in any section to mark them.").foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity).padding(.vertical, 60)
-            } else {
+            if !ids.isEmpty {
                 ActionBar {
                     StatLabel(count: ids.count, unit: ids.count == 1 ? "photo" : "photos", bytes: model.markedBytes)
                 } trailing: {
@@ -238,7 +214,7 @@ struct MarkedView: View {
                     Picker("Sort", selection: $sort) { ForEach(PhotoSort.allCases) { Text($0.rawValue).tag($0) } }
                         .labelsHidden().fixedSize()
                     Button("Unmark All") { model.clearMarks() }
-                    Button { confirmAlbum = true } label: { Label("Add to Album…", systemImage: "rectangle.stack.badge.plus") }
+                    Button { confirmAlbum = true } label: { Label("Add to Album…", systemImage: "rectangle.stack") }
                         .help("Put them in an album in Photos, so you can look them over and delete them there")
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Label("Delete \(ids.count.formatted())…", systemImage: "trash")

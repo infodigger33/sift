@@ -113,7 +113,7 @@ extension AppModel {
         guard let first = keep.first else { return "" }
         let copies = cluster.kind == .duplicate
         if isKeeperOverridden(cluster) {
-            return keep.count == 1 ? "Keeping the \(copies ? "copy" : "one") you chose." : "Keeping the \(keep.count) you chose."
+            return keep.count == 1 ? "Keeping your pick." : "Keeping your \(keep.count) picks."
         }
         if first.reason == Self.identicalReason { return "These copies are identical, so either one is fine to keep." }
         if keep.count == 1 { return "Keeping the \(copies ? "copy" : "one") outlined in green because \(first.reason)." }
